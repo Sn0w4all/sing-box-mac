@@ -37,7 +37,7 @@ scripts/install.sh --secrets /путь/к/secrets.env
 # при необходимости: --service "Ethernet", --no-system-proxy, --thunderbird ПАПКА_ПРОФИЛЯ
 ```
 
-3. В `~/.zshrc` добавить `source ~/dev/sing-box-mac/shell/claude-vps.zsh`, затем `claude-vps-on`.
+3. В `~/.zshrc` добавить `source ~/dev/sing-box-mac/shell/claude-vps.zsh`, открыть новое окно терминала, затем `claude-vps-on`. Если в `~/.zshrc` уже есть старая встроенная копия функций (блок `# --- Claude через VPS ---`), её удалить: иначе работает она, а не версия из репозитория. Проверка: `functions claude-vps-off | grep -c Thunderbird` даёт `2` (`type` в zsh тело функции не показывает и всегда даёт 0).
 4. Проверка: `scripts/status.sh` (все строки должны быть OK).
 
 `install.sh` идемпотентен: перед перезаписью делает копии `*.bak-ДАТА`, проверяет конфиг через `sing-box check`, перезапускает launchd-сервисы.
@@ -51,7 +51,7 @@ scripts/install.sh --secrets /путь/к/secrets.env
 | `launchd/*.plist.template` | автозапуск sing-box, PAC-сервера (порт 7891) и сторожа каналов |
 | `scripts/failover.sh` | сторож: переключает селектор `proxy` между `vps-grpc` и `vps-reality` |
 | `launchd/legacy/` | старый autossh-туннель, **не работает**, оставлен как справка |
-| `shell/claude-vps.zsh` | `claude-vps-on/off/status`, обёртки `codex` и `openai` |
+| `shell/claude-vps.zsh` | `claude-vps-on/off/status`, обёртки `codex` и `openai`; `claude-vps-off` также закрывает Thunderbird |
 | `thunderbird/user.js` | PAC-режим прокси для Thunderbird |
 | `scripts/install.sh`, `render.py` | установка и рендер шаблонов |
 | `scripts/export-secrets.sh` | вытащить секреты из живого конфига |

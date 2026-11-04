@@ -85,6 +85,21 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 
 - **Thunderbird.** `network.proxy.type=2` и `autoconfig_url` на тот же PAC (файл `thunderbird/user.js`). Работает независимо от системного PAC. Подробности и причины: [migadu-thunderbird.md](migadu-thunderbird.md).
 
+### Выключатель: `claude-vps-on` и `claude-vps-off`
+
+Функции из `shell/claude-vps.zsh`, подключаются в `~/.zshrc` строкой `source ~/dev/sing-box-mac/shell/claude-vps.zsh`.
+
+| | `claude-vps-on` | `claude-vps-off` |
+|---|---|---|
+| Thunderbird | не трогает (запустить вручную) | **первым шагом штатно закрывает**: без VPS почта Migadu идёт с потерями пакетов |
+| Системный PAC (сервис `Wi-Fi`) | включает | выключает |
+| launchd: sing-box, PAC-сервер, сторож | загружает | выгружает |
+| `~/.claude/settings.json` | добавляет `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | убирает только эти ключи, остальное `env` не трогает |
+
+`claude-vps-status` показывает состояние трёх служб, PAC, переменную для Claude Code и внешний IP через прокси. Подробная проверка: `scripts/status.sh`.
+
+После обоих команд перезапустить Claude Desktop (⌘Q): он читает прокси при старте.
+
 ## Сервер (VPS в Казахстане)
 
 Описан в репозитории [vps-infra](https://github.com/Sn0w4all/vps-infra), здесь только то, что нужно клиенту:
@@ -105,7 +120,7 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 ## Перенос на другой Mac
 
 1. Клонировать репозиторий, получить `secrets.env` (см. README).
-2. `scripts/install.sh --secrets ...`, подключить `shell/claude-vps.zsh`, `claude-vps-on`.
+2. `scripts/install.sh --secrets ...`, подключить `shell/claude-vps.zsh` в `~/.zshrc` (старую встроенную копию функций удалить), новое окно терминала, проверить `functions claude-vps-off | grep -c Thunderbird` = `2`, затем `claude-vps-on`.
 3. Thunderbird: закрыть, `scripts/install.sh --thunderbird ~/Library/Thunderbird/Profiles/<профиль>`, запустить.
 4. Если путь до Migadu на новой сети нормальный, PAC-правило Migadu и `user.js` можно не ставить: проверить `ping` до `imap.migadu.com` с потерями и сравнить с VPS.
 5. `scripts/status.sh` и `tests/run.sh`.
