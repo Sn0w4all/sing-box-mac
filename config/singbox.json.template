@@ -1,0 +1,37 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7890
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "vps",
+      "server": "__VPS_HOST__",
+      "server_port": "__VPS_PORT__",
+      "uuid": "__VLESS_UUID__",
+      "flow": "__VLESS_FLOW__",
+      "tls": {
+        "enabled": true,
+        "server_name": "__VLESS_SNI__",
+        "alpn": ["h2"]
+      },
+      "transport": {
+        "type": "grpc",
+        "service_name": "__GRPC_SERVICE_NAME__"
+      }
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "final": "vps"
+  }
+}

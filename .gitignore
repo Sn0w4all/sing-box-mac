@@ -1,0 +1,7 @@
+# Секреты и сгенерированные файлы: никогда в git
+secrets.env
+*.rendered
+build/
+__pycache__/
+*.pyc
+.DS_Store

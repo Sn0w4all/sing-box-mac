@@ -1,0 +1,45 @@
+# Если сломалось
+
+Начать с `scripts/status.sh`: он показывает launchd, порты, PAC, выход через VPS и соединения Thunderbird.
+
+## Таблица симптомов
+
+| Симптом | Причина | Что делать |
+|---|---|---|
+| `прокси не отвечает` в `status.sh` | sing-box не запущен или VPS недоступен | `launchctl print gui/$(id -u)/com.anton.claude-vps.singbox`; лог `~/Library/Logs/claude-vps-singbox.log`; `ssh` на VPS и проверить Xray/3x-ui |
+| 7891 не слушается | упал PAC-сервер | `launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.pac` |
+| Правка PAC не действует | macOS и приложения кэшируют PAC | `networksetup -setautoproxystate "Wi-Fi" off`, затем `on`; перезапустить приложение |
+| Claude Desktop не идёт через VPS | PAC выключен на этом сетевом сервисе (Ethernet, USB) | `scripts/install.sh --service "<имя сервиса>"`; список: `networksetup -listallnetworkservices` |
+| В логе sing-box `missing default interface` | сеть переключалась (Wi-Fi переподключался) | обычно само проходит; если нет: `launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.singbox` |
+| В логе `connection download closed` | VPS или путь до него оборвал соединение | повторить; если часто, проверить VPS (`vps-infra`), память 1 ГБ тесная |
+| Почта Migadu опять с таймаутами | sing-box остановлен и PAC откатился на `DIRECT`, либо Thunderbird без `user.js` | `scripts/status.sh` (блок Thunderbird), см. [migadu-thunderbird.md](migadu-thunderbird.md) |
+| `claude-vps-off` сломал почту | он останавливает sing-box | `claude-vps-on` |
+| `sing-box check` падает после `install.sh` | не заполнен или неверен `secrets.env` | `render.py` ругнётся на пустые ключи; сверить значения с панелью 3x-ui |
+| Тест "в отслеживаемых файлах нет UUID" красный | в git попал секрет | убрать файл из индекса, **сменить UUID клиента в 3x-ui**, переписать историю |
+
+## Полезные команды
+
+```bash
+launchctl print gui/$(id -u)/com.anton.claude-vps.singbox | grep -E 'state|pid'
+launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.singbox     # перезапуск
+tail -f ~/Library/Logs/claude-vps-singbox.log
+curl -s -4 -x http://127.0.0.1:7890 https://api.ipify.org            # должен показать IP VPS
+scutil --proxy                                                         # что видит macOS
+sing-box check -c ~/.config/claude-vps/singbox.json
+```
+
+## Потери пакетов до конкретного хоста
+
+Сравнить Mac и VPS: если на VPS 0%, а на Mac большие потери, проблема в пути вашей сети.
+
+```bash
+ping -c 30 -i 0.2 -q <ip>                       # на Mac
+ssh root@<vps> 'ping -c 30 -i 0.2 -q <ip>'      # на VPS
+traceroute -n -q 2 -w 2 -m 14 <ip>
+```
+
+ICMP может ограничиваться самим хостом, поэтому ориентироваться надо на TCP: ретрансмиты и очереди сокетов (`netstat -anp tcp`, `nettop -p <pid> -J bytes_in,bytes_out,re-tx -L 1 -m tcp`).
+
+## Правила изменений
+
+После правки конфигов обновить документацию, запустить `tests/run.sh`. PAC менять осторожно: он общий для всех приложений Mac, а откат лежит в git.

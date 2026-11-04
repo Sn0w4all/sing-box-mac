@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- LEGACY, НЕ РАБОТАЕТ (на 2026-11-04). Стоит в /Library/LaunchAgents (нужен sudo), install.sh его НЕ ставит.
+     autossh -D 1080 -> хост "vps" из ~/.ssh/config; такого файла/алиаса нет, ошибка в /tmp/vps-tunnel.err.log:
+     "Could not resolve hostname vps". Порт 1080 никто не слушает. Оставлено как справка. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.vps-socks-tunnel</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/autossh</string>
+        <string>-M</string><string>0</string>
+        <string>-N</string>
+        <string>-D</string><string>1080</string>
+        <string>-o</string><string>ServerAliveInterval=30</string>
+        <string>-o</string><string>ServerAliveCountMax=3</string>
+        <string>-o</string><string>ExitOnForwardFailure=yes</string>
+        <string>vps</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>AUTOSSH_GATETIME</key><string>0</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/tmp/vps-tunnel.out.log</string>
+    <key>StandardErrorPath</key><string>/tmp/vps-tunnel.err.log</string>
+</dict>
+</plist>
