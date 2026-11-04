@@ -101,6 +101,29 @@ fo >/dev/null; step vps-grpc "оба мертвы: не переключаем �
 check "в логе сторожа есть записи о переключениях" grep -q 'переключено: vps-grpc -> vps-reality' "$TMP/failover.log"
 kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
 
+echo "== claude-vps-off (системные команды подменены заглушками)"
+SB="$TMP/stubs"; mkdir -p "$SB" "$TMP/vhome/.claude"
+for c in launchctl networksetup osascript; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s/calls.log"\n' "$c" "$TMP" > "$SB/$c"; chmod +x "$SB/$c"
+done
+# pgrep: «Thunderbird запущен», если есть файл-флаг
+printf '#!/bin/sh\n[ -f "%s/tb_running" ]\n' "$TMP" > "$SB/pgrep"; chmod +x "$SB/pgrep"
+run_off() {
+  : > "$TMP/calls.log"
+  echo '{"env":{"HTTPS_PROXY":"http://127.0.0.1:7890","HTTP_PROXY":"x","NO_PROXY":"y","OTHER":"keep"}}' > "$TMP/vhome/.claude/settings.json"
+  HOME="$TMP/vhome" PATH="$SB:$PATH" zsh -fc "source '$REPO/shell/claude-vps.zsh'; claude-vps-off" > "$TMP/off.out" 2>&1
+}
+touch "$TMP/tb_running"; run_off
+check "off закрывает запущенный Thunderbird" grep -q 'osascript -e tell application "Thunderbird" to quit' "$TMP/calls.log"
+check "off закрывает Thunderbird раньше, чем гасит прокси" bash -c "[ \$(grep -n osascript '$TMP/calls.log' | cut -d: -f1) -lt \$(grep -n 'launchctl bootout' '$TMP/calls.log' | head -1 | cut -d: -f1) ]"
+check "off выгружает singbox, pac и failover" bash -c "for s in singbox pac failover; do grep -q \"launchctl bootout gui/.*/com.anton.claude-vps.\$s\" '$TMP/calls.log' || exit 1; done"
+check "off выключает системный PAC" grep -q 'networksetup -setautoproxystate Wi-Fi off' "$TMP/calls.log"
+check "off убирает прокси из настроек Claude и не трогает остальное" python3 -I -c "
+import json; e=json.load(open('$TMP/vhome/.claude/settings.json'))['env']
+assert e=={'OTHER':'keep'}, e"
+rm -f "$TMP/tb_running"; run_off
+check "off без запущенного Thunderbird не вызывает osascript" bash -c "! grep -q osascript '$TMP/calls.log'"
+
 echo "== скрипты"
 for s in install.sh status.sh export-secrets.sh failover.sh; do check "bash -n $s" bash -n "$REPO/scripts/$s"; done
 check "zsh -n claude-vps.zsh" zsh -n "$REPO/shell/claude-vps.zsh"

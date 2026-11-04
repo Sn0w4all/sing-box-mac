@@ -13,7 +13,7 @@
 | В логе sing-box `missing default interface` | сеть переключалась (Wi-Fi переподключался) | обычно само проходит; если нет: `launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.singbox` |
 | В логе `connection download closed` | VPS или путь до него оборвал соединение | повторить; если часто, проверить VPS (`vps-infra`), память 1 ГБ тесная |
 | Почта Migadu опять с таймаутами | sing-box остановлен и PAC откатился на `DIRECT`, либо Thunderbird без `user.js` | `scripts/status.sh` (блок Thunderbird), см. [migadu-thunderbird.md](migadu-thunderbird.md) |
-| `claude-vps-off` сломал почту | он останавливает sing-box | `claude-vps-on` |
+| После `claude-vps-off` закрылся Thunderbird | так задумано: без VPS почта Migadu идёт с потерями пакетов | `claude-vps-on`, затем запустить Thunderbird |
 | `status.sh`: «PAC не действует: подключён VPN …» | подключён HAPP, V2Box или другой VPN-клиент; macOS берёт прокси из его настроек | отключить этот VPN; стек sing-box при этом исправен |
 | Работает только резерв `vps-reality` | основной gRPC не отвечает, сторож переключил | `tail ~/Library/Logs/claude-vps-failover.log`; проверить inbound `in-443-grpc` и сертификат на VPS; сторож сам вернёт основной |
 | `status.sh`: «clash API не отвечает» | старый конфиг без `experimental.clash_api` или sing-box не запущен | `scripts/install.sh` |

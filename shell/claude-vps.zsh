@@ -15,13 +15,19 @@ claude-vps-on() {
 }
 
 claude-vps-off() {
+  # Thunderbird закрываем первым: без VPS почта Migadu идёт напрямую, а там теряется ~80% пакетов.
+  # quit штатный: если открыт черновик, Thunderbird сам спросит, сохранить ли его.
+  if pgrep -x thunderbird >/dev/null 2>&1; then
+    osascript -e 'tell application "Thunderbird" to quit' >/dev/null 2>&1 \
+      && echo "Thunderbird закрыт (без VPS почта Migadu работает с таймаутами)." \
+      || echo "ВНИМАНИЕ: Thunderbird закрыть не удалось, закрой вручную."
+  fi
   networksetup -setautoproxystate "$CVPS_NETSERVICE" off
   launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.singbox 2>/dev/null
   launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.pac 2>/dev/null
   launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.failover 2>/dev/null
   jq 'if .env then .env |= del(.HTTPS_PROXY, .HTTP_PROXY, .NO_PROXY) else . end' ~/.claude/settings.json > ~/.claude/settings.tmp && mv ~/.claude/settings.tmp ~/.claude/settings.json
-  echo "ВЫКЛ. Перезапусти Claude Desktop (⌘Q)."
-  echo "ВНИМАНИЕ: sing-box остановлен, и почта Migadu в Thunderbird пойдёт напрямую (там потери пакетов)."
+  echo "ВЫКЛ. Перезапусти Claude Desktop (⌘Q). Thunderbird не запускай до claude-vps-on."
 }
 
 claude-vps-status() {
