@@ -5,9 +5,11 @@
 ## Что это делает
 
 ```
-приложение ──> PAC (127.0.0.1:7891) ──> нужный домен? ──да──> sing-box (127.0.0.1:7890) ──VLESS+gRPC+TLS:443──> VPS (KZ) ──> интернет
-                                         └─нет──> напрямую
+приложение ──> PAC (127.0.0.1:7891) ──> нужный домен? ──да──> sing-box (127.0.0.1:7890) ──┬─ основной: VLESS+gRPC+TLS :443 ──┐
+                                         └─нет──> напрямую                                 └─ резерв:   VLESS+Reality+Vision :8443 ┴─> VPS (KZ) ──> интернет
 ```
+
+Два канала на один и тот же VPS. Основной gRPC, резерв Reality. Сторож `failover.sh` (launchd, раз в 30 с) переключает на резерв после 2 провалов основного подряд и возвращает после 3 удачных проверок. Подробности: [docs/architecture.md](docs/architecture.md#каналы-и-переключение).
 
 | Что идёт через VPS | Как попадает в sing-box |
 |---|---|
@@ -46,7 +48,8 @@ scripts/install.sh --secrets /путь/к/secrets.env
 |---|---|
 | `config/singbox.json.template` | конфиг sing-box с плейсхолдерами `__VPS_HOST__` и т.п. |
 | `config/proxy.pac` | какие домены идут через прокси (без секретов) |
-| `launchd/*.plist.template` | автозапуск sing-box и PAC-сервера (порт 7891) |
+| `launchd/*.plist.template` | автозапуск sing-box, PAC-сервера (порт 7891) и сторожа каналов |
+| `scripts/failover.sh` | сторож: переключает селектор `proxy` между `vps-grpc` и `vps-reality` |
 | `launchd/legacy/` | старый autossh-туннель, **не работает**, оставлен как справка |
 | `shell/claude-vps.zsh` | `claude-vps-on/off/status`, обёртки `codex` и `openai` |
 | `thunderbird/user.js` | PAC-режим прокси для Thunderbird |
@@ -58,7 +61,7 @@ scripts/install.sh --secrets /путь/к/secrets.env
 
 ## Секреты
 
-В `secrets.env`: `VPS_HOST`, `VPS_PORT`, `VLESS_UUID`, `VLESS_SNI`, `GRPC_SERVICE_NAME`, `VLESS_FLOW`. Файл в `.gitignore`, тест проверяет, что UUID не попал ни в один отслеживаемый файл. Источник правды для UUID и serviceName — панель 3x-ui на сервере.
+В `secrets.env`: `VPS_HOST`, `VPS_PORT`, `VLESS_UUID`, `VLESS_SNI`, `GRPC_SERVICE_NAME`, `VLESS_FLOW` (основной канал) и `REALITY_PORT`, `REALITY_UUID`, `REALITY_SNI`, `REALITY_PUBLIC_KEY`, `REALITY_SHORT_ID` (резерв). Файл в `.gitignore`, тест проверяет, что UUID не попал ни в один отслеживаемый файл. Источник правды для UUID и serviceName — панель 3x-ui на сервере.
 
 ## Тесты
 
@@ -66,7 +69,7 @@ scripts/install.sh --secrets /путь/к/secrets.env
 tests/run.sh
 ```
 
-Ничего не ставят и не трогают систему: рендерят шаблоны с синтетическими секретами, гоняют `sing-box check`, `plutil -lint`, проверяют логику PAC через `node` на 8 хостах и ищут секреты в git.
+Ничего не ставят и не трогают систему: рендерят шаблоны с синтетическими секретами, проверяют обратную выгрузку `export-secrets.sh`, гоняют `sing-box check`, `plutil -lint`, проверяют логику PAC через `node` на 8 хостах, прогоняют 7 сценариев сторожа на имитации clash API и ищут секреты в git.
 
 ## Связанные репозитории
 

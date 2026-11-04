@@ -14,6 +14,10 @@
 | В логе `connection download closed` | VPS или путь до него оборвал соединение | повторить; если часто, проверить VPS (`vps-infra`), память 1 ГБ тесная |
 | Почта Migadu опять с таймаутами | sing-box остановлен и PAC откатился на `DIRECT`, либо Thunderbird без `user.js` | `scripts/status.sh` (блок Thunderbird), см. [migadu-thunderbird.md](migadu-thunderbird.md) |
 | `claude-vps-off` сломал почту | он останавливает sing-box | `claude-vps-on` |
+| `status.sh`: «PAC не действует: подключён VPN …» | подключён HAPP, V2Box или другой VPN-клиент; macOS берёт прокси из его настроек | отключить этот VPN; стек sing-box при этом исправен |
+| Работает только резерв `vps-reality` | основной gRPC не отвечает, сторож переключил | `tail ~/Library/Logs/claude-vps-failover.log`; проверить inbound `in-443-grpc` и сертификат на VPS; сторож сам вернёт основной |
+| `status.sh`: «clash API не отвечает» | старый конфиг без `experimental.clash_api` или sing-box не запущен | `scripts/install.sh` |
+| После `install.sh` все службы пропали из launchd | старая версия скрипта: `bootstrap` сразу после асинхронного `bootout` падал (было 2026-11-04) | текущий `install.sh` ждёт выгрузки и проверяет 7890 с автооткатом; вручную: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.anton.claude-vps.<имя>.plist` для `singbox`, `pac`, `failover` |
 | `sing-box check` падает после `install.sh` | не заполнен или неверен `secrets.env` | `render.py` ругнётся на пустые ключи; сверить значения с панелью 3x-ui |
 | Тест "в отслеживаемых файлах нет UUID" красный | в git попал секрет | убрать файл из индекса, **сменить UUID клиента в 3x-ui**, переписать историю |
 
@@ -24,6 +28,8 @@ launchctl print gui/$(id -u)/com.anton.claude-vps.singbox | grep -E 'state|pid'
 launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.singbox     # перезапуск
 tail -f ~/Library/Logs/claude-vps-singbox.log
 curl -s -4 -x http://127.0.0.1:7890 https://api.ipify.org            # должен показать IP VPS
+curl -s http://127.0.0.1:9090/proxies/proxy                           # какой канал выбран (now)
+tail ~/Library/Logs/claude-vps-failover.log                           # история переключений
 scutil --proxy                                                         # что видит macOS
 sing-box check -c ~/.config/claude-vps/singbox.json
 ```

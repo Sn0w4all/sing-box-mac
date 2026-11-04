@@ -18,16 +18,32 @@ VLESS_UUID=11111111-2222-3333-4444-555555555555
 VLESS_SNI=example.duckdns.org
 GRPC_SERVICE_NAME=testservice
 VLESS_FLOW=
+REALITY_PORT=8443
+REALITY_UUID=66666666-7777-8888-9999-000000000000
+REALITY_SNI=www.example.com
+REALITY_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+REALITY_SHORT_ID=0123abcd
 EOF
 
 echo "== рендер"
 check "install.sh --render-only" "$REPO/scripts/install.sh" --secrets "$TMP/secrets.env" --render-only "$TMP/out"
-check "singbox.json: порт числом, без плейсхолдеров" python3 -I -c "
+check "singbox.json: два канала, selector, порты числами, без плейсхолдеров" python3 -I -c "
 import json,sys
-c=json.load(open('$TMP/out/config/singbox.json')); o=c['outbounds'][0]
-assert o['server_port']==443 and isinstance(o['server_port'],int)
-assert o['uuid']=='11111111-2222-3333-4444-555555555555' and o['transport']['service_name']=='testservice'
+c=json.load(open('$TMP/out/config/singbox.json')); ob={o['tag']:o for o in c['outbounds']}
+g, r, a = ob['vps-grpc'], ob['vps-reality'], ob['proxy']
+assert g['server_port']==443 and isinstance(g['server_port'],int)
+assert g['uuid']=='11111111-2222-3333-4444-555555555555' and g['transport']['service_name']=='testservice'
+assert r['server_port']==8443 and isinstance(r['server_port'],int) and r['flow']=='xtls-rprx-vision'
+assert r['tls']['reality']['enabled'] and r['tls']['reality']['short_id']=='0123abcd' and r['tls']['utls']['enabled']
+assert a['type']=='selector' and a['outbounds']==['vps-grpc','vps-reality'] and a['default']=='vps-grpc'
+assert c['route']['final']=='proxy'
+assert c['experimental']['clash_api']['external_controller'].startswith('127.0.0.1:'), 'clash_api только на localhost'
 assert '__' not in json.dumps(c)"
+mkdir -p "$TMP/home/.config/claude-vps" && cp "$TMP/out/config/singbox.json" "$TMP/home/.config/claude-vps/singbox.json"
+check "export-secrets.sh возвращает те же значения, что пошли в рендер" bash -c "
+HOME='$TMP/home' '$REPO/scripts/export-secrets.sh' '$TMP/rt.env' >/dev/null &&
+diff <(grep -v '^#' '$TMP/secrets.env' | sort) <(grep -v '^#' '$TMP/rt.env' | sort)"
+check "render.py падает без ключей Reality" bash -c "! python3 -I '$REPO/scripts/render.py' json '$REPO/config/singbox.json.template' '$TMP/y.json' <(grep -v '^REALITY_' '$TMP/secrets.env') 2>/dev/null"
 if command -v sing-box >/dev/null; then
   check "sing-box check на отрендеренном конфиге" sing-box check -c "$TMP/out/config/singbox.json"
 else
@@ -63,8 +79,30 @@ process.exit(bad ? 1 : 0);
 EOF
 if command -v node >/dev/null; then check "FindProxyForURL (8 хостов)" node "$TMP/pac_test.js"; else echo "  skip PAC (нет node)"; fi
 
+echo "== сторож каналов (failover.sh на имитации clash API)"
+M="$TMP/mock"; mkdir -p "$M" "$TMP/fstate"
+MPORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 -I "$REPO/tests/mock_clash.py" "$MPORT" "$M" & MPID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$MPORT" 2>/dev/null && break; sleep 0.2; done
+fo() { CVPS_API="http://127.0.0.1:$MPORT" CVPS_STATE_DIR="$TMP/fstate" bash "$REPO/scripts/failover.sh" >>"$TMP/failover.log"; cat "$M/now" 2>/dev/null || echo vps-grpc; }
+setc() { echo "$2" > "$M/alive_$1"; }
+step() { local want="$1" label="$2"; got=$(fo); [ "$got" = "$want" ] && pass "$label -> $got" || nope "$label: ждали $want, получили $got"; }
+setc vps-grpc 1; setc vps-reality 1
+step vps-grpc    "оба живы: остаётся основной"
+setc vps-grpc 0
+step vps-grpc    "основной упал 1 раз: ещё не переключаем"
+step vps-reality "основной упал 2 раза: переключение на резерв"
+setc vps-grpc 1
+step vps-reality "основной ожил 1 раз: ждём"
+step vps-reality "основной ожил 2 раза: ждём"
+step vps-grpc    "основной ожил 3 раза: возврат на основной"
+setc vps-grpc 0; setc vps-reality 0
+fo >/dev/null; step vps-grpc "оба мертвы: не переключаем в мёртвый резерв"
+check "в логе сторожа есть записи о переключениях" grep -q 'переключено: vps-grpc -> vps-reality' "$TMP/failover.log"
+kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
+
 echo "== скрипты"
-for s in install.sh status.sh export-secrets.sh; do check "bash -n $s" bash -n "$REPO/scripts/$s"; done
+for s in install.sh status.sh export-secrets.sh failover.sh; do check "bash -n $s" bash -n "$REPO/scripts/$s"; done
 check "zsh -n claude-vps.zsh" zsh -n "$REPO/shell/claude-vps.zsh"
 check "python: синтаксис render.py" python3 -I -c "import ast; ast.parse(open('$REPO/scripts/render.py', encoding='utf-8').read())"
 

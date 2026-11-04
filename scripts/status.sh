@@ -18,11 +18,35 @@ nc -z 127.0.0.1 7891 2>/dev/null && ok "7891 (PAC-сервер)" || bad "7891 н
 echo "== PAC"
 pac=$(curl -s --max-time 3 http://127.0.0.1:7891/proxy.pac || true)
 echo "$pac" | grep -q migadu && ok "PAC отдаётся и содержит правило Migadu" || bad "PAC недоступен или без правила Migadu"
-scutil --proxy | grep -q 'ProxyAutoConfigEnable : 1' && ok "PAC включён в настройках сети macOS" || bad "PAC выключен в настройках сети"
+if scutil --proxy | grep -q 'ProxyAutoConfigEnable : 1'; then
+  ok "PAC действует (scutil --proxy)"
+else
+  vpn=$(scutil --nc list | grep -E '\(Connected\)' | sed -E 's/.*"([^"]+)".*/\1/' | head -1)
+  if [ -n "$vpn" ]; then
+    bad "PAC не действует: подключён VPN \"$vpn\", macOS берёт прокси из его настроек (отключи VPN)"
+  else
+    bad "PAC выключен в настройках сети (claude-vps-on или install.sh --service <сервис>)"
+  fi
+fi
 
 echo "== выход через VPS"
 ip=$(curl -s --max-time 15 -4 -x http://127.0.0.1:7890 https://api.ipify.org || true)
 [ -n "$ip" ] && ok "внешний IP через прокси: $ip" || bad "прокси не отвечает"
+
+echo "== каналы (selector proxy, clash API 127.0.0.1:9090)"
+if launchctl print "gui/$UIDN/com.anton.claude-vps.failover" >/dev/null 2>&1; then
+  ok "сторож failover загружен (запуск раз в 30 с)"
+else
+  bad "сторож failover не загружен"
+fi
+api=http://127.0.0.1:9090
+now=$(curl -s --max-time 3 "$api/proxies/proxy" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("now",""))' 2>/dev/null || true)
+[ -n "$now" ] && ok "активный канал: $now" || bad "clash API не отвечает (старый конфиг без experimental.clash_api?)"
+for ch in vps-grpc vps-reality; do
+  d=$(curl -s --max-time 8 "$api/proxies/$ch/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=6000" \
+      | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("delay",""))' 2>/dev/null || true)
+  [ -n "$d" ] && ok "$ch: ${d} мс" || bad "$ch: не отвечает"
+done
 
 echo "== Thunderbird (почта Migadu должна идти через 127.0.0.1:7890)"
 tb=$(pgrep -x thunderbird | head -1 || true)

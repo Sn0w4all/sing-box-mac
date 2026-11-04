@@ -56,8 +56,12 @@ echo "==> proxy.pac"
 backup "$PAC/proxy.pac"
 cp "$REPO/config/proxy.pac" "$PAC/proxy.pac"
 
+echo "==> failover.sh (сторож каналов)"
+cp "$REPO/scripts/failover.sh" "$CFG/failover.sh"
+chmod 755 "$CFG/failover.sh"
+
 echo "==> launchd plist"
-for name in singbox pac; do
+for name in singbox pac failover; do
   python3 -I "$REPO/scripts/render.py" text \
     "$REPO/launchd/com.anton.claude-vps.$name.plist.template" "$LA/com.anton.claude-vps.$name.plist" \
     "HOME=$HOME_DIR" "SINGBOX_BIN=$SINGBOX_BIN"
@@ -74,10 +78,33 @@ mkdir -p "$HOME/Library/Logs"
 
 echo "==> launchd (перезапуск)"
 UIDN="$(id -u)"
-for name in singbox pac; do
-  launchctl bootout "gui/$UIDN/com.anton.claude-vps.$name" 2>/dev/null || true
-  launchctl bootstrap "gui/$UIDN" "$LA/com.anton.claude-vps.$name.plist"
+# bootout асинхронный: bootstrap сразу после него падает (2026-11-04 так выгрузились все службы).
+reload() {
+  local svc="gui/$UIDN/com.anton.claude-vps.$1"
+  launchctl bootout "$svc" 2>/dev/null || true
+  for _ in $(seq 1 50); do launchctl print "$svc" >/dev/null 2>&1 || break; sleep 0.2; done
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "gui/$UIDN" "$LA/com.anton.claude-vps.$1.plist" 2>/dev/null && return 0
+    sleep 1
+  done
+  echo "ОШИБКА: не удалось загрузить com.anton.claude-vps.$1" >&2
+  return 1
+}
+proxy_up() { for _ in $(seq 1 20); do nc -z 127.0.0.1 7890 2>/dev/null && return 0; sleep 0.5; done; return 1; }
+
+for name in singbox pac failover; do reload "$name" || true; done
+
+if ! proxy_up; then
+  echo "ОШИБКА: sing-box не поднялся на 7890 с новым конфигом, откатываю" >&2
+  last=$(ls -t "$CFG"/singbox.json.bak-* 2>/dev/null | head -1)
+  if [ -n "$last" ]; then cp -p "$last" "$CFG/singbox.json"; reload singbox || true; fi
+  proxy_up && echo "откат выполнен: работает прежний конфиг ($last)" >&2 || echo "ВНИМАНИЕ: прокси не работает и после отката" >&2
+  exit 1
+fi
+for name in singbox pac failover; do
+  launchctl print "gui/$UIDN/com.anton.claude-vps.$name" >/dev/null 2>&1 || { echo "ОШИБКА: служба $name не загружена" >&2; exit 1; }
 done
+echo "службы загружены, 7890 отвечает"
 
 if [ "$SYSTEM_PROXY" = 1 ]; then
   echo "==> PAC в настройках сети macOS ($SERVICE)"

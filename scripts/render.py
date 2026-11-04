@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Рендер шаблонов. Вызывается из install.sh и tests/run.sh.
 
-  render.py json ШАБЛОН ВЫХОД secrets.env      - подставляет секреты в JSON (VPS_PORT -> число)
+  render.py json ШАБЛОН ВЫХОД secrets.env      - подставляет секреты в JSON (*_PORT -> число)
   render.py text ШАБЛОН ВЫХОД КЛЮЧ=ЗНАЧЕНИЕ... - подставляет __КЛЮЧ__ в обычный текст (plist)
 """
 import json
 import re
 import sys
 
-REQUIRED = ["VPS_HOST", "VPS_PORT", "VLESS_UUID", "VLESS_SNI", "GRPC_SERVICE_NAME"]
+REQUIRED = [
+    "VPS_HOST", "VPS_PORT", "VLESS_UUID", "VLESS_SNI", "GRPC_SERVICE_NAME",
+    "REALITY_PORT", "REALITY_UUID", "REALITY_SNI", "REALITY_PUBLIC_KEY", "REALITY_SHORT_ID",
+]
+PORTS = [k for k in REQUIRED if k.endswith("_PORT")]
 OPTIONAL = {"VLESS_FLOW": ""}
 
 
@@ -26,8 +30,9 @@ def read_env(path):
     missing = [k for k in REQUIRED if not env.get(k)]
     if missing:
         sys.exit("в secrets.env не заполнено: " + ", ".join(missing))
-    if not env["VPS_PORT"].isdigit():
-        sys.exit("VPS_PORT должен быть числом")
+    for k in PORTS:
+        if not env[k].isdigit():
+            sys.exit(f"{k} должен быть числом")
     return env
 
 
@@ -40,7 +45,7 @@ def subst(obj, env):
         key = obj[2:-2]
         if key not in env:
             sys.exit(f"неизвестный плейсхолдер {obj}")
-        return int(env[key]) if key == "VPS_PORT" else env[key]
+        return int(env[key]) if key in PORTS else env[key]
     return obj
 
 

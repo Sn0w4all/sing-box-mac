@@ -8,6 +8,7 @@ CVPS_NETSERVICE="Wi-Fi"   # сетевой сервис macOS, на которо
 claude-vps-on() {
   launchctl bootstrap gui/$CVPS_UID $CVPS_LA/com.anton.claude-vps.singbox.plist 2>/dev/null
   launchctl bootstrap gui/$CVPS_UID $CVPS_LA/com.anton.claude-vps.pac.plist 2>/dev/null
+  launchctl bootstrap gui/$CVPS_UID $CVPS_LA/com.anton.claude-vps.failover.plist 2>/dev/null
   networksetup -setautoproxystate "$CVPS_NETSERVICE" on
   jq '.env = (.env // {}) + {"HTTPS_PROXY":"http://127.0.0.1:7890","HTTP_PROXY":"http://127.0.0.1:7890","NO_PROXY":"localhost,127.0.0.1,::1"}' ~/.claude/settings.json > ~/.claude/settings.tmp && mv ~/.claude/settings.tmp ~/.claude/settings.json
   echo "ВКЛ. Перезапусти Claude Desktop (⌘Q)."
@@ -17,13 +18,14 @@ claude-vps-off() {
   networksetup -setautoproxystate "$CVPS_NETSERVICE" off
   launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.singbox 2>/dev/null
   launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.pac 2>/dev/null
+  launchctl bootout gui/$CVPS_UID/com.anton.claude-vps.failover 2>/dev/null
   jq 'if .env then .env |= del(.HTTPS_PROXY, .HTTP_PROXY, .NO_PROXY) else . end' ~/.claude/settings.json > ~/.claude/settings.tmp && mv ~/.claude/settings.tmp ~/.claude/settings.json
   echo "ВЫКЛ. Перезапусти Claude Desktop (⌘Q)."
   echo "ВНИМАНИЕ: sing-box остановлен, и почта Migadu в Thunderbird пойдёт напрямую (там потери пакетов)."
 }
 
 claude-vps-status() {
-  for s in singbox pac; do
+  for s in singbox pac failover; do
     printf "%-8s " $s; launchctl print gui/$CVPS_UID/com.anton.claude-vps.$s 2>/dev/null | grep -m1 -E "^\s+state" || echo "не загружен"
   done
   scutil --proxy | grep ProxyAutoConfigEnable

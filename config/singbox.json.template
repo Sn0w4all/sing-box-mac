@@ -3,6 +3,11 @@
     "level": "warn",
     "timestamp": true
   },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090"
+    }
+  },
   "inbounds": [
     {
       "type": "mixed",
@@ -13,8 +18,15 @@
   ],
   "outbounds": [
     {
+      "type": "selector",
+      "tag": "proxy",
+      "outbounds": ["vps-grpc", "vps-reality"],
+      "default": "vps-grpc",
+      "interrupt_exist_connections": false
+    },
+    {
       "type": "vless",
-      "tag": "vps",
+      "tag": "vps-grpc",
       "server": "__VPS_HOST__",
       "server_port": "__VPS_PORT__",
       "uuid": "__VLESS_UUID__",
@@ -28,10 +40,31 @@
         "type": "grpc",
         "service_name": "__GRPC_SERVICE_NAME__"
       }
+    },
+    {
+      "type": "vless",
+      "tag": "vps-reality",
+      "server": "__VPS_HOST__",
+      "server_port": "__REALITY_PORT__",
+      "uuid": "__REALITY_UUID__",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "__REALITY_SNI__",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "__REALITY_PUBLIC_KEY__",
+          "short_id": "__REALITY_SHORT_ID__"
+        }
+      }
     }
   ],
   "route": {
     "auto_detect_interface": true,
-    "final": "vps"
+    "final": "proxy"
   }
 }
