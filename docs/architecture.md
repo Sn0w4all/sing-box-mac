@@ -100,16 +100,16 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 
 После обоих команд перезапустить Claude Desktop (⌘Q): он читает прокси при старте.
 
-## Сервер (VPS в Казахстане)
+## Сервер (рабочий VPS KG в Кыргызстане)
 
-Описан в репозитории [vps-infra](https://github.com/Sn0w4all/vps-infra), здесь только то, что нужно клиенту:
+Рабочий адрес обоих транспортов — `185.224.208.129`. Старый KZ используется только для ручного отката через другой профиль. [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md). Настройки клиента:
 
 - Панель 3x-ui, inbound `in-443-grpc`: VLESS, порт 443, транспорт gRPC (режим gun), TLS, ALPN `h2`.
-- Домен с сертификатом Let's Encrypt (acme.sh) идёт в `VLESS_SNI`. `VPS_HOST` в клиентском конфиге — IP сервера.
+- Для рабочего профиля `VLESS_SNI=antonkg.duckdns.org` и `VPS_HOST=185.224.208.129`.
 - `flow` у клиента пустой: `xtls-rprx-vision` с gRPC не работает.
 - UUID клиента и `serviceName` берутся из панели 3x-ui (клиент `mac`). Панель слушает только `127.0.0.1`, доступ через SSH-туннель (инструкция в `vps-infra/docs/vps-kg.md`).
 - Inbound `in-8443-tcp` для резервного канала: VLESS, 8443/TCP, Reality, `target` и `serverNames` = `github.com`, клиент Reality из профиля KG с flow `xtls-rprx-vision`. Публичный ключ для клиента: на сервере `xray x25519 -i <privateKey>`.
-- Hysteria2 на UDP (для клиента HAPP) в этот стек не входит; от домашнего провайдера не работает.
+- Hysteria2 на UDP используется отдельным профилем HAPP. Состояние маршрута зависит от сети клиента. [Порты Hysteria2 KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md#доступ-и-службы).
 
 ## Что не входит в репозиторий
 

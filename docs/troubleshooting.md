@@ -1,5 +1,7 @@
 # Если сломалось
 
+Диагностика рабочего профиля начинается с **KG** (`185.224.208.129`). `vps-reality` тоже подключается к KG. Старый KZ нужен для ручного отката. [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md).
+
 Начать с `scripts/status.sh`: он показывает launchd, порты, PAC, выход через VPS и соединения Thunderbird.
 
 ## Таблица симптомов
@@ -27,7 +29,7 @@
 launchctl print gui/$(id -u)/com.anton.claude-vps.singbox | grep -E 'state|pid'
 launchctl kickstart -k gui/$(id -u)/com.anton.claude-vps.singbox     # перезапуск
 tail -f ~/Library/Logs/claude-vps-singbox.log
-curl -s -4 -x http://127.0.0.1:7890 https://api.ipify.org            # должен показать IP VPS
+curl -s -4 -x http://127.0.0.1:7890 https://api.ipify.org            # для рабочего профиля ожидается 185.224.208.129
 curl -s http://127.0.0.1:9090/proxies/proxy                           # какой канал выбран (now)
 tail ~/Library/Logs/claude-vps-failover.log                           # история переключений
 scutil --proxy                                                         # что видит macOS

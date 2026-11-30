@@ -1,5 +1,7 @@
 # sing-box-mac
 
+Рабочий VPS — **KG**. **KZ** — прежний сервер, сохранённый для ручного отката. [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md). Оба рабочих транспорта sing-box используют KG.
+
 Конфиги и документация локального прокси sing-box на Mac. Обзор: [README.md](README.md), устройство: [docs/architecture.md](docs/architecture.md).
 
 Правила:
