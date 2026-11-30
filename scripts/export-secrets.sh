@@ -35,6 +35,8 @@ if r:
         f"REALITY_PUBLIC_KEY={r['tls']['reality']['public_key']}",
         f"REALITY_SHORT_ID={r['tls']['reality']['short_id']}",
     ]
+    if r.get("bind_interface"):
+        lines.append(f"REALITY_BIND_INTERFACE={r['bind_interface']}")
 else:
     print("ВНИМАНИЕ: в живом конфиге нет Reality-канала, ключи REALITY_* заполни вручную (см. secrets.env.example)", file=sys.stderr)
 open(out, "w").write("\n".join(lines) + "\n")

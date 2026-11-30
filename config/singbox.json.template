@@ -44,6 +44,7 @@
     {
       "type": "vless",
       "tag": "vps-reality",
+      "bind_interface": "__REALITY_BIND_INTERFACE__",
       "server": "__VPS_HOST__",
       "server_port": "__REALITY_PORT__",
       "uuid": "__REALITY_UUID__",

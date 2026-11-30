@@ -13,7 +13,7 @@ REQUIRED = [
     "REALITY_PORT", "REALITY_UUID", "REALITY_SNI", "REALITY_PUBLIC_KEY", "REALITY_SHORT_ID",
 ]
 PORTS = [k for k in REQUIRED if k.endswith("_PORT")]
-OPTIONAL = {"VLESS_FLOW": ""}
+OPTIONAL = {"VLESS_FLOW": "", "REALITY_BIND_INTERFACE": ""}
 
 
 def read_env(path):
@@ -38,7 +38,11 @@ def read_env(path):
 
 def subst(obj, env):
     if isinstance(obj, dict):
-        return {k: subst(v, env) for k, v in obj.items()}
+        return {
+            k: subst(v, env)
+            for k, v in obj.items()
+            if v != "__REALITY_BIND_INTERFACE__" or env["REALITY_BIND_INTERFACE"]
+        }
     if isinstance(obj, list):
         return [subst(v, env) for v in obj]
     if isinstance(obj, str) and re.fullmatch(r"__[A-Z_]+__", obj):

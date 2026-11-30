@@ -6,7 +6,7 @@
 
 ```
 приложение ──> PAC (127.0.0.1:7891) ──> нужный домен? ──да──> sing-box (127.0.0.1:7890) ──┬─ основной: VLESS+gRPC+TLS :443 ──┐
-                                         └─нет──> напрямую                                 └─ резерв:   VLESS+Reality+Vision :8443 ┴─> VPS (KZ) ──> интернет
+                                         └─нет──> напрямую                                 └─ резерв:   VLESS+Reality+Vision :8443 ┴─> VPS (KG) ──> интернет
 ```
 
 Два канала на один и тот же VPS. Основной gRPC, резерв Reality. Сторож `failover.sh` (launchd, раз в 30 с) переключает на резерв после 2 провалов основного подряд и возвращает после 3 удачных проверок. Подробности: [docs/architecture.md](docs/architecture.md#каналы-и-переключение).
@@ -73,5 +73,5 @@ tests/run.sh
 
 ## Связанные репозитории
 
-- [vps-infra](https://github.com/Sn0w4all/vps-infra): серверная сторона (3x-ui, VLESS-inbound, сертификаты, Hysteria2), см. `docs/vpn-kz.md` и `docs/3x-ui-clients.md`.
+- [vps-infra](https://github.com/Sn0w4all/vps-infra): серверная сторона (3x-ui, VLESS-inbound, сертификаты, Hysteria2), см. [инструкцию KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md). `REALITY_BIND_INTERFACE=en0` задаёт прямой интерфейс на рабочем Mac. При пустом значении sing-box выбирает интерфейс сам.
 - [projects-hub](https://github.com/Sn0w4all/projects-hub): каталог всех проектов.

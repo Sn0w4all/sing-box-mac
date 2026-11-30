@@ -28,7 +28,7 @@ flowchart LR
     PAC -->|остальное| D[(напрямую)]
     FO[failover.sh, раз в 30 с] -.->|clash API :9090| SB
   end
-  SB -->|основной: VLESS + gRPC + TLS :443| VPS[VPS KZ, 3x-ui / Xray]
+  SB -->|основной: VLESS + gRPC + TLS :443| VPS[VPS KG, 3x-ui / Xray]
   SB -.->|резерв: VLESS + Reality + Vision :8443| VPS
   VPS --> NET[(интернет)]
 ```
@@ -107,8 +107,8 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 - Панель 3x-ui, inbound `in-443-grpc`: VLESS, порт 443, транспорт gRPC (режим gun), TLS, ALPN `h2`.
 - Домен с сертификатом Let's Encrypt (acme.sh) идёт в `VLESS_SNI`. `VPS_HOST` в клиентском конфиге — IP сервера.
 - `flow` у клиента пустой: `xtls-rprx-vision` с gRPC не работает.
-- UUID клиента и `serviceName` берутся из панели 3x-ui (клиент `mac`). Панель слушает только `127.0.0.1`, доступ через SSH-туннель (инструкция в `vps-infra/docs/vpn-kz.md`).
-- Inbound `in-8443-tcp` для резервного канала: VLESS, 8443/TCP, Reality, `target` и `serverNames` = `github.com`, клиент `KZ-test2` с flow `xtls-rprx-vision`. Публичный ключ для клиента: на сервере `xray x25519 -i <privateKey>`.
+- UUID клиента и `serviceName` берутся из панели 3x-ui (клиент `mac`). Панель слушает только `127.0.0.1`, доступ через SSH-туннель (инструкция в `vps-infra/docs/vps-kg.md`).
+- Inbound `in-8443-tcp` для резервного канала: VLESS, 8443/TCP, Reality, `target` и `serverNames` = `github.com`, клиент Reality из профиля KG с flow `xtls-rprx-vision`. Публичный ключ для клиента: на сервере `xray x25519 -i <privateKey>`.
 - Hysteria2 на UDP (для клиента HAPP) в этот стек не входит; от домашнего провайдера не работает.
 
 ## Что не входит в репозиторий
