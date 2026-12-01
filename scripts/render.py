@@ -12,8 +12,12 @@ REQUIRED = [
     "VPS_HOST", "VPS_PORT", "VLESS_UUID", "VLESS_SNI", "GRPC_SERVICE_NAME",
     "REALITY_PORT", "REALITY_UUID", "REALITY_SNI", "REALITY_PUBLIC_KEY", "REALITY_SHORT_ID",
 ]
+HYSTERIA2_REQUIRED = ("HYSTERIA2_PORT", "HYSTERIA2_SNI", "HYSTERIA2_PASSWORD", "HYSTERIA2_OBFS_PASSWORD")
+HYSTERIA2_TAG = "vps-hysteria2"
+BIND_INTERFACES = ("REALITY_BIND_INTERFACE", "HYSTERIA2_BIND_INTERFACE")
+OPTIONAL = {"VLESS_FLOW": "", **dict.fromkeys(BIND_INTERFACES, "")}
 PORTS = [k for k in REQUIRED if k.endswith("_PORT")]
-OPTIONAL = {"VLESS_FLOW": "", "REALITY_BIND_INTERFACE": ""}
+PLACEHOLDER = re.compile(r"__[A-Z_][A-Z0-9_]*__")
 
 
 def read_env(path):
@@ -26,14 +30,36 @@ def read_env(path):
             if "=" not in line:
                 sys.exit(f"{path}:{n}: ожидалось КЛЮЧ=ЗНАЧЕНИЕ")
             k, v = line.split("=", 1)
-            env[k.strip()] = v.strip().strip('"').strip("'")
+            key, value = k.strip(), v.strip()
+            if key in ("HYSTERIA2_PASSWORD", "HYSTERIA2_OBFS_PASSWORD") and value.startswith('"'):
+                try:
+                    env[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    sys.exit(f"{path}:{n}: неверная JSON-строка для {key}")
+            else:
+                env[key] = value.strip('"').strip("'")
     missing = [k for k in REQUIRED if not env.get(k)]
+    if any(env.get(k) for k in (*HYSTERIA2_REQUIRED, "HYSTERIA2_BIND_INTERFACE")):
+        missing.extend(k for k in HYSTERIA2_REQUIRED if not env.get(k))
     if missing:
         sys.exit("в secrets.env не заполнено: " + ", ".join(missing))
-    for k in PORTS:
-        if not env[k].isdigit():
-            sys.exit(f"{k} должен быть числом")
+    for key in PORTS:
+        if not env[key].isdigit():
+            sys.exit(f"{key} должен быть числом")
+    port = env.get("HYSTERIA2_PORT")
+    if port and (not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535):
+        sys.exit("HYSTERIA2_PORT должен быть целым числом от 1 до 65535")
     return env
+
+
+def without_hysteria2(config):
+    outbounds = [
+        {**outbound, "outbounds": [tag for tag in outbound["outbounds"] if tag != HYSTERIA2_TAG]}
+        if outbound.get("type") == "selector" and outbound.get("tag") == "proxy" else outbound
+        for outbound in config["outbounds"]
+        if outbound.get("tag") != HYSTERIA2_TAG
+    ]
+    return {**config, "outbounds": outbounds}
 
 
 def subst(obj, env):
@@ -41,15 +67,15 @@ def subst(obj, env):
         return {
             k: subst(v, env)
             for k, v in obj.items()
-            if v != "__REALITY_BIND_INTERFACE__" or env["REALITY_BIND_INTERFACE"]
+            if not any(v == f"__{name}__" and not env[name] for name in BIND_INTERFACES)
         }
     if isinstance(obj, list):
         return [subst(v, env) for v in obj]
-    if isinstance(obj, str) and re.fullmatch(r"__[A-Z_]+__", obj):
+    if isinstance(obj, str) and PLACEHOLDER.fullmatch(obj):
         key = obj[2:-2]
         if key not in env:
             sys.exit(f"неизвестный плейсхолдер {obj}")
-        return int(env[key]) if key in PORTS else env[key]
+        return int(env[key]) if key in PORTS or key == "HYSTERIA2_PORT" else env[key]
     return obj
 
 
@@ -61,8 +87,11 @@ def main(argv):
         env = read_env(argv[3])
         with open(src, encoding="utf-8") as f:
             data = json.load(f)
+        if not env.get("HYSTERIA2_PORT") and "outbounds" in data:
+            data = without_hysteria2(data)
+        config = subst(data, env)
         with open(dst, "w", encoding="utf-8") as f:
-            json.dump(subst(data, env), f, indent=2, ensure_ascii=False)
+            json.dump(config, f, indent=2, ensure_ascii=False)
             f.write("\n")
     else:
         pairs = dict(a.split("=", 1) for a in argv[3:])
@@ -70,7 +99,7 @@ def main(argv):
             text = f.read()
         for k, v in pairs.items():
             text = text.replace(f"__{k}__", v)
-        left = sorted(set(re.findall(r"__[A-Z_]+__", text)))
+        left = sorted(set(PLACEHOLDER.findall(text)))
         if left:
             sys.exit(f"остались неподставленные плейсхолдеры в {src}: {left}")
         with open(dst, "w", encoding="utf-8") as f:

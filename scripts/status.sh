@@ -6,7 +6,7 @@ ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*"; }
 
 echo "== launchd"
-for name in singbox pac; do
+for name in singbox pac monitor; do
   st=$(launchctl print "gui/$UIDN/com.anton.claude-vps.$name" 2>/dev/null | grep -m1 -E '^\s+state' | awk '{print $3}')
   [ "$st" = running ] && ok "$name: running" || bad "$name: ${st:-не загружен}"
 done
@@ -14,6 +14,7 @@ done
 echo "== порты"
 nc -z 127.0.0.1 7890 2>/dev/null && ok "7890 (sing-box mixed)" || bad "7890 не слушается"
 nc -z 127.0.0.1 7891 2>/dev/null && ok "7891 (PAC-сервер)" || bad "7891 не слушается"
+nc -z 127.0.0.1 7892 2>/dev/null && ok "7892 (панель sing-box)" || bad "7892 не слушается"
 
 echo "== PAC"
 pac=$(curl -s --max-time 3 http://127.0.0.1:7891/proxy.pac || true)
@@ -23,9 +24,9 @@ if scutil --proxy | grep -q 'ProxyAutoConfigEnable : 1'; then
 else
   vpn=$(scutil --nc list | grep -E '\(Connected\)' | sed -E 's/.*"([^"]+)".*/\1/' | head -1)
   if [ -n "$vpn" ]; then
-    bad "PAC не действует: подключён VPN \"$vpn\", macOS берёт прокси из его настроек (отключи VPN)"
+    printf '  Системный PAC не активен. Подключён VPN "%s".\n' "$vpn"
   else
-    bad "PAC выключен в настройках сети (claude-vps-on или install.sh --service <сервис>)"
+    printf '  Системный PAC выключен в настройках macOS.\n'
   fi
 fi
 
@@ -39,14 +40,23 @@ if launchctl print "gui/$UIDN/com.anton.claude-vps.failover" >/dev/null 2>&1; th
 else
   bad "сторож failover не загружен"
 fi
-api=http://127.0.0.1:9090
-now=$(curl -s --max-time 3 "$api/proxies/proxy" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("now",""))' 2>/dev/null || true)
-[ -n "$now" ] && ok "активный канал: $now" || bad "clash API не отвечает (старый конфиг без experimental.clash_api?)"
-for ch in vps-grpc vps-reality; do
-  d=$(curl -s --max-time 8 "$api/proxies/$ch/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=6000" \
-      | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("delay",""))' 2>/dev/null || true)
-  [ -n "$d" ] && ok "$ch: ${d} мс" || bad "$ch: не отвечает"
-done
+snapshot=$(bash "$(dirname "$0")/failover.sh" status)
+python3 -I -c '
+import json, sys, time
+state = json.load(sys.stdin)
+checked = state.get("checked_at")
+if not checked or time.time() - checked > 90:
+    print("  Статус проверок отсутствует или устарел")
+else:
+    print("  Режим {} · Состояние {} · Канал {}".format(
+        state.get("mode"), state.get("health"), state.get("selected") or "—"))
+    for tag, channel in state.get("channels", {}).items():
+        delay = channel.get("delay_ms")
+        outcome = f"{delay} мс" if delay is not None else "не отвечает"
+        print(f"  {tag}: {outcome}")
+    print("  Уведомлений в очереди: {}".format(state.get("pending_alerts", 0)))
+    print("  Telegram {}".format("настроен" if state.get("notifications_enabled") else "выключен"))
+' <<< "$snapshot"
 
 echo "== Thunderbird (почта Migadu должна идти через 127.0.0.1:7890)"
 tb=$(pgrep -x thunderbird | head -1 || true)

@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
   <key>Label</key><string>com.anton.claude-vps.failover</string>
   <key>ProgramArguments</key><array>
-    <string>/bin/bash</string><string>__HOME__/.config/claude-vps/failover.sh</string>
+    <string>__PYTHON_BIN__</string><string>-I</string><string>__HOME__/.config/claude-vps/failover.py</string>
   </array>
   <key>StartInterval</key><integer>30</integer>
   <key>RunAtLoad</key><true/>

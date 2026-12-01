@@ -1,5 +1,6 @@
 # Секреты и сгенерированные файлы: никогда в git
 secrets.env
+telegram.json
 *.rendered
 build/
 __pycache__/

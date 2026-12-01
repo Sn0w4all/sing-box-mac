@@ -27,7 +27,7 @@ EOF
 
 echo "== рендер"
 check "install.sh --render-only" "$REPO/scripts/install.sh" --secrets "$TMP/secrets.env" --render-only "$TMP/out"
-check "singbox.json: два канала, selector, порты числами, без плейсхолдеров" python3 -I -c "
+check "singbox.json: старый профиль сохраняет два канала" python3 -I -c "
 import json,sys
 c=json.load(open('$TMP/out/config/singbox.json')); ob={o['tag']:o for o in c['outbounds']}
 g, r, a = ob['vps-grpc'], ob['vps-reality'], ob['proxy']
@@ -44,8 +44,59 @@ check "export-secrets.sh возвращает те же значения, что
 HOME='$TMP/home' '$REPO/scripts/export-secrets.sh' '$TMP/rt.env' >/dev/null &&
 diff <(grep -v '^#' '$TMP/secrets.env' | sort) <(grep -v '^#' '$TMP/rt.env' | sort)"
 check "render.py падает без ключей Reality" bash -c "! python3 -I '$REPO/scripts/render.py' json '$REPO/config/singbox.json.template' '$TMP/y.json' <(grep -v '^REALITY_' '$TMP/secrets.env') 2>/dev/null"
+
+cp "$TMP/secrets.env" "$TMP/hysteria2.env"
+cat >> "$TMP/hysteria2.env" <<'EOF'
+HYSTERIA2_PORT=39876
+HYSTERIA2_SNI=example.duckdns.org
+HYSTERIA2_PASSWORD="\"test auth\""
+HYSTERIA2_OBFS_PASSWORD="test sal=amander"
+HYSTERIA2_BIND_INTERFACE=en0
+EOF
+check "install.sh --render-only с Hysteria2" "$REPO/scripts/install.sh" --secrets "$TMP/hysteria2.env" --render-only "$TMP/hy2"
+check "Hysteria2 в selector с проверкой TLS" python3 -I - "$TMP/hy2/config/singbox.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as config_file:
+    config = json.load(config_file)
+outbounds = {outbound["tag"]: outbound for outbound in config["outbounds"]}
+channel = outbounds["vps-hysteria2"]
+assert outbounds["proxy"]["outbounds"] == ["vps-grpc", "vps-reality", "vps-hysteria2"]
+assert outbounds["proxy"]["default"] == "vps-grpc"
+assert channel["type"] == "hysteria2" and channel["server"] == outbounds["vps-grpc"]["server"]
+assert channel["server_port"] == 39876 and channel["bind_interface"] == "en0"
+assert channel["tls"] == {"enabled": True, "server_name": "example.duckdns.org"}
+assert channel["password"] == '"test auth"'
+assert channel["obfs"] == {"type": "salamander", "password": "test sal=amander"}
+PY
+mkdir -p "$TMP/hy2home/.config/claude-vps"
+cp "$TMP/hy2/config/singbox.json" "$TMP/hy2home/.config/claude-vps/singbox.json"
+check "export-secrets.sh сохраняет настройки Hysteria2" bash -c "
+touch '$TMP/hy2roundtrip.env' && chmod 644 '$TMP/hy2roundtrip.env' &&
+HOME='$TMP/hy2home' '$REPO/scripts/export-secrets.sh' '$TMP/hy2roundtrip.env' >/dev/null &&
+[ \"\$(stat -f %Lp '$TMP/hy2roundtrip.env')\" = 600 ] &&
+'$REPO/scripts/install.sh' --secrets '$TMP/hy2roundtrip.env' --render-only '$TMP/hy2roundtrip' >/dev/null &&
+cmp '$TMP/hy2/config/singbox.json' '$TMP/hy2roundtrip/config/singbox.json'"
+check "render.py отклоняет неполный профиль Hysteria2" bash -c "
+! python3 -I '$REPO/scripts/render.py' json '$REPO/config/singbox.json.template' '$TMP/partial.json' <(grep -v '^HYSTERIA2_OBFS_PASSWORD=' '$TMP/hysteria2.env')"
+check "render.py отклоняет порт Hysteria2 вне диапазона" bash -c "
+! python3 -I '$REPO/scripts/render.py' json '$REPO/config/singbox.json.template' '$TMP/bad-port.json' <(sed 's/^HYSTERIA2_PORT=.*/HYSTERIA2_PORT=65536/' '$TMP/hysteria2.env')"
+grep -v '^HYSTERIA2_BIND_INTERFACE=' "$TMP/hysteria2.env" > "$TMP/hy2auto.env"
+check "render.py принимает Hysteria2 без явного интерфейса" python3 -I "$REPO/scripts/render.py" json "$REPO/config/singbox.json.template" "$TMP/hy2auto.json" "$TMP/hy2auto.env"
+check "Hysteria2 без явного интерфейса сохраняет автоопределение" python3 -I - "$TMP/hy2auto.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as config_file:
+    config = json.load(config_file)
+assert config["route"]["auto_detect_interface"]
+channel = next(outbound for outbound in config["outbounds"] if outbound["tag"] == "vps-hysteria2")
+assert "bind_interface" not in channel
+PY
 if command -v sing-box >/dev/null; then
   check "sing-box check на отрендеренном конфиге" sing-box check -c "$TMP/out/config/singbox.json"
+  check "sing-box check с Hysteria2" sing-box check -c "$TMP/hy2/config/singbox.json"
 else
   echo "  skip sing-box check (sing-box не установлен)"
 fi
@@ -84,7 +135,12 @@ M="$TMP/mock"; mkdir -p "$M" "$TMP/fstate"
 MPORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 python3 -I "$REPO/tests/mock_clash.py" "$MPORT" "$M" & MPID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$MPORT" 2>/dev/null && break; sleep 0.2; done
-fo() { CVPS_API="http://127.0.0.1:$MPORT" CVPS_STATE_DIR="$TMP/fstate" bash "$REPO/scripts/failover.sh" >>"$TMP/failover.log"; cat "$M/now" 2>/dev/null || echo vps-grpc; }
+fo() {
+  env -u CVPS_NOTIFY_COMMAND HOME="$TMP/home" CVPS_TELEGRAM_CONFIG="$TMP/no-telegram.json" \
+    CVPS_API="http://127.0.0.1:$MPORT" CVPS_STATE_DIR="$TMP/fstate" CVPS_FAIL_N=2 CVPS_OK_N=3 \
+    bash "$REPO/scripts/failover.sh" >>"$TMP/failover.log"
+  cat "$M/now" 2>/dev/null || echo vps-grpc
+}
 setc() { echo "$2" > "$M/alive_$1"; }
 step() { local want="$1" label="$2"; got=$(fo); [ "$got" = "$want" ] && pass "$label -> $got" || nope "$label: ждали $want, получили $got"; }
 setc vps-grpc 1; setc vps-reality 1
@@ -100,6 +156,9 @@ setc vps-grpc 0; setc vps-reality 0
 fo >/dev/null; step vps-grpc "оба мертвы: не переключаем в мёртвый резерв"
 check "в логе сторожа есть записи о переключениях" grep -q 'переключено: vps-grpc -> vps-reality' "$TMP/failover.log"
 kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
+check "failover трёх каналов, ручная фиксация и очередь уведомлений" python3 -IB "$REPO/tests/test_failover.py"
+check "локальная веб-панель" python3 -IB "$REPO/tests/test_monitor.py"
+check "запуск и откат установщика" python3 -IB "$REPO/tests/test_install.py"
 
 echo "== claude-vps-off (системные команды подменены заглушками)"
 SB="$TMP/stubs"; mkdir -p "$SB" "$TMP/vhome/.claude"
@@ -133,6 +192,9 @@ echo "== секреты"
 check "в отслеживаемых файлах нет UUID" bash -c "cd '$REPO' && ! git ls-files -z | xargs -0 grep -IlE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | grep -vE 'secrets.env.example|tests/run.sh'"
 check "secrets.env в .gitignore" grep -qx 'secrets.env' "$REPO/.gitignore"
 check "secrets.env не отслеживается git" bash -c "cd '$REPO' && ! git ls-files --error-unmatch secrets.env"
+check "файлы telegram.json исключены из Git" bash -c "
+git -C '$REPO' check-ignore --quiet telegram.json &&
+git -C '$REPO' check-ignore --quiet config/telegram.json"
 
 echo
 [ "$fail" = 0 ] && echo "ВСЕ ТЕСТЫ ПРОШЛИ" || { echo "ЕСТЬ ОШИБКИ"; exit 1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Установка стека sing-box + PAC на Mac. Идемпотентно: можно запускать повторно.
+# Установка стека sing-box, PAC и мониторинга на Mac.
 #
 #   scripts/install.sh [--secrets ФАЙЛ] [--service "Wi-Fi"] [--no-system-proxy]
 #                      [--thunderbird ПАПКА_ПРОФИЛЯ] [--render-only КАТАЛОГ]
@@ -30,81 +30,195 @@ while [ $# -gt 0 ]; do
 done
 
 [ -f "$SECRETS" ] || { echo "нет secrets.env ($SECRETS). Скопируй secrets.env.example и заполни, либо запусти scripts/export-secrets.sh на старом Mac." >&2; exit 1; }
+PYTHON_BIN="$(command -v python3)" || { echo "нужен Python 3" >&2; exit 1; }
+JOBS=(singbox pac monitor failover)
+CONFIG_FILES=(singbox.json pac/proxy.pac failover.sh failover.py monitor.py)
+
+plist_name() { printf 'com.anton.claude-vps.%s.plist' "$1"; }
+render() (
+  local target="$1" home_dir="$2" singbox_bin="$3" name plist candidate
+  umask 077
+  mkdir -p "$target/config/pac" "$target/LaunchAgents"
+  candidate="$(mktemp "$target/config/.sing-box-render.XXXXXX")"
+  trap 'rm -f "$candidate"' EXIT
+  echo "==> Конфигурация и launchd"
+  "$PYTHON_BIN" -I "$REPO/scripts/render.py" json \
+    "$REPO/config/singbox.json.template" "$candidate" "$SECRETS"
+  mv -f "$candidate" "$target/config/singbox.json"
+  cp "$REPO/config/proxy.pac" "$target/config/pac/proxy.pac"
+  cp "$REPO/scripts/failover.sh" "$REPO/scripts/failover.py" "$REPO/scripts/monitor.py" "$target/config/"
+  chmod 755 "$target/config/failover.sh"
+  for name in "${JOBS[@]}"; do
+    plist="$(plist_name "$name")"
+    "$PYTHON_BIN" -I "$REPO/scripts/render.py" text \
+      "$REPO/launchd/$plist.template" "$target/LaunchAgents/$plist" \
+      "HOME=$home_dir" "SINGBOX_BIN=$singbox_bin" "PYTHON_BIN=$PYTHON_BIN"
+  done
+)
 
 if [ -n "$RENDER_ONLY" ]; then
-  CFG="$RENDER_ONLY/config"; PAC="$RENDER_ONLY/config/pac"; LA="$RENDER_ONLY/LaunchAgents"
-  SINGBOX_BIN="/opt/homebrew/bin/sing-box"; HOME_DIR="/Users/test"
-else
-  CFG="$HOME/.config/claude-vps"; PAC="$CFG/pac"; LA="$HOME/Library/LaunchAgents"
-  HOME_DIR="$HOME"
-  if ! command -v sing-box >/dev/null; then
-    command -v brew >/dev/null || { echo "нужен Homebrew (https://brew.sh)" >&2; exit 1; }
-    brew install sing-box
-  fi
-  SINGBOX_BIN="$(command -v sing-box)"
-fi
-mkdir -p "$CFG" "$PAC" "$LA"
-
-backup() { [ -f "$1" ] && cp -p "$1" "$1.bak-$(date +%Y%m%d-%H%M%S)" || true; }
-
-echo "==> singbox.json"
-backup "$CFG/singbox.json"
-python3 -I "$REPO/scripts/render.py" json "$REPO/config/singbox.json.template" "$CFG/singbox.json" "$SECRETS"
-chmod 600 "$CFG/singbox.json"
-
-echo "==> proxy.pac"
-backup "$PAC/proxy.pac"
-cp "$REPO/config/proxy.pac" "$PAC/proxy.pac"
-
-echo "==> failover.sh (сторож каналов)"
-cp "$REPO/scripts/failover.sh" "$CFG/failover.sh"
-chmod 755 "$CFG/failover.sh"
-
-echo "==> launchd plist"
-for name in singbox pac failover; do
-  python3 -I "$REPO/scripts/render.py" text \
-    "$REPO/launchd/com.anton.claude-vps.$name.plist.template" "$LA/com.anton.claude-vps.$name.plist" \
-    "HOME=$HOME_DIR" "SINGBOX_BIN=$SINGBOX_BIN"
-done
-
-if [ -n "$RENDER_ONLY" ]; then
+  render "$RENDER_ONLY" /Users/test /opt/homebrew/bin/sing-box
   echo "render-only: готово в $RENDER_ONLY (система не тронута)"
   exit 0
 fi
 
-echo "==> sing-box check"
-"$SINGBOX_BIN" check -c "$CFG/singbox.json"
-mkdir -p "$HOME/Library/Logs"
+if ! command -v sing-box >/dev/null; then
+  command -v brew >/dev/null || { echo "нужен Homebrew (https://brew.sh)" >&2; exit 1; }
+  brew install sing-box
+fi
+SINGBOX_BIN="$(command -v sing-box)"
+CFG="$HOME/.config/claude-vps"
+LA="$HOME/Library/LaunchAgents"
+DOMAIN="gui/$(id -u)"
+STAGE="$(mktemp -d)"
+ROLLBACK=0
 
-echo "==> launchd (перезапуск)"
-UIDN="$(id -u)"
-# bootout асинхронный: bootstrap сразу после него падает (2026-11-04 так выгрузились все службы).
-reload() {
-  local svc="gui/$UIDN/com.anton.claude-vps.$1"
-  launchctl bootout "$svc" 2>/dev/null || true
-  for _ in $(seq 1 50); do launchctl print "$svc" >/dev/null 2>&1 || break; sleep 0.2; done
-  for _ in 1 2 3 4 5; do
-    launchctl bootstrap "gui/$UIDN" "$LA/com.anton.claude-vps.$1.plist" 2>/dev/null && return 0
-    sleep 1
+job_target() { printf '%s/com.anton.claude-vps.%s' "$DOMAIN" "$1"; }
+job_loaded() { launchctl print "$(job_target "$1")" >/dev/null 2>&1; }
+
+job_running() {
+  launchctl print "$(job_target "$1")" 2>/dev/null |
+    awk '/^[[:space:]]*state = running[[:space:]]*$/ { running = 1 } END { exit !running }'
+}
+
+clash_ready() {
+  curl -fsS --noproxy '*' --max-time 1 http://127.0.0.1:9090/proxies/proxy 2>/dev/null |
+    "$PYTHON_BIN" -I -c '
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as config:
+    outbounds = json.load(config)["outbounds"]
+expected = next(outbound["outbounds"] for outbound in outbounds if outbound.get("tag") == "proxy")
+current = json.load(sys.stdin)
+sys.exit(not (current.get("type") == "Selector" and current.get("all") == expected and current.get("now") in expected))
+' "$STAGE/new/config/singbox.json" 2>/dev/null
+}
+
+unload_job() {
+  local name="$1" attempt
+  if ! job_loaded "$name"; then return 0; fi
+  launchctl bootout "$(job_target "$name")" || true
+  # bootout асинхронный, ждём выгрузки перед bootstrap.
+  for attempt in $(seq 1 50); do
+    if ! job_loaded "$name"; then return 0; fi
+    sleep 0.2
   done
-  echo "ОШИБКА: не удалось загрузить com.anton.claude-vps.$1" >&2
+  echo "ОШИБКА: не удалось выгрузить $(job_target "$name")" >&2
   return 1
 }
-proxy_up() { for _ in $(seq 1 20); do nc -z 127.0.0.1 7890 2>/dev/null && return 0; sleep 0.5; done; return 1; }
 
-for name in singbox pac failover; do reload "$name" || true; done
+load_job() {
+  local name="$1" attempt
+  for attempt in 1 2 3 4 5; do
+    launchctl bootstrap "$DOMAIN" "$LA/$(plist_name "$name")" && return 0
+    sleep 1
+  done
+  echo "ОШИБКА: не удалось загрузить $(job_target "$name")" >&2
+  return 1
+}
 
-if ! proxy_up; then
-  echo "ОШИБКА: sing-box не поднялся на 7890 с новым конфигом, откатываю" >&2
-  last=$(ls -t "$CFG"/singbox.json.bak-* 2>/dev/null | head -1)
-  if [ -n "$last" ]; then cp -p "$last" "$CFG/singbox.json"; reload singbox || true; fi
-  proxy_up && echo "откат выполнен: работает прежний конфиг ($last)" >&2 || echo "ВНИМАНИЕ: прокси не работает и после отката" >&2
-  exit 1
-fi
-for name in singbox pac failover; do
-  launchctl print "gui/$UIDN/com.anton.claude-vps.$name" >/dev/null 2>&1 || { echo "ОШИБКА: служба $name не загружена" >&2; exit 1; }
+snapshot_file() {
+  local saved="$1" live="$2"
+  if [ -e "$live" ] || [ -L "$live" ]; then
+    mkdir -p "$(dirname "$saved")" && cp -pP "$live" "$saved"
+  fi
+}
+
+replace_file() {
+  local source="$1" live="$2" pending
+  if [ ! -e "$source" ] && [ ! -L "$source" ]; then
+    rm -f "$live"
+    return
+  fi
+  pending="$(mktemp "$(dirname "$live")/.sing-box-mac.XXXXXX")" || return 1
+  if cp -pP "$source" "$pending" && mv -f "$pending" "$live"; then
+    return 0
+  fi
+  rm -f "$pending"
+  return 1
+}
+
+visit_files() {
+  local action="$1" base="$2" name plist failed=0
+  for name in "${CONFIG_FILES[@]}"; do
+    "$action" "$base/config/$name" "$CFG/$name" || failed=1
+  done
+  for name in "${JOBS[@]}"; do
+    plist="$(plist_name "$name")"
+    "$action" "$base/LaunchAgents/$plist" "$LA/$plist" || failed=1
+  done
+  return "$failed"
+}
+
+restore_stack() {
+  local name failed=0
+  for name in failover monitor pac singbox; do unload_job "$name" || failed=1; done
+  visit_files replace_file "$STAGE/old" || failed=1
+  for name in "${JOBS[@]}"; do
+    if [ -f "$STAGE/$name.loaded" ]; then load_job "$name" || failed=1; fi
+  done
+  return "$failed"
+}
+
+finish() {
+  local result="$1"
+  if [ "$result" -ne 0 ] && [ "$ROLLBACK" = 1 ]; then
+    if restore_stack; then
+      echo "Откат выполнен. Прежние файлы и состояние служб восстановлены." >&2
+    else
+      echo "ОШИБКА: откат завершился с ошибкой. Снимок сохранён в $STAGE/old." >&2
+      return
+    fi
+  fi
+  rm -rf "$STAGE"
+}
+
+trap 'finish "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "==> Проверка нового профиля"
+render "$STAGE/new" "$HOME" "$SINGBOX_BIN"
+"$SINGBOX_BIN" check -c "$STAGE/new/config/singbox.json"
+for name in "${JOBS[@]}"; do
+  plutil -lint "$STAGE/new/LaunchAgents/$(plist_name "$name")" >/dev/null
+  if job_loaded "$name"; then : > "$STAGE/$name.loaded"; fi
 done
-echo "службы загружены, 7890 отвечает"
+visit_files snapshot_file "$STAGE/old"
+mkdir -p "$CFG/pac" "$LA" "$HOME/Library/Logs"
+stamp="$(date +%Y%m%d-%H%M%S)"
+for file in "$CFG/singbox.json" "$CFG/pac/proxy.pac"; do
+  if [ -f "$file" ]; then
+    backup="$(mktemp "$file.bak-$stamp.XXXXXX")"
+    cp "$file" "$backup"
+  fi
+done
+
+echo "==> launchd (перезапуск)"
+ROLLBACK=1
+for name in failover monitor pac singbox; do unload_job "$name"; done
+visit_files replace_file "$STAGE/new"
+for name in singbox pac monitor; do load_job "$name"; done
+
+ready=0
+for attempt in $(seq 1 20); do
+  if job_running singbox && job_running pac && job_running monitor &&
+     nc -z 127.0.0.1 7890 2>/dev/null && clash_ready &&
+     curl -fsS --noproxy '*' --max-time 1 http://127.0.0.1:7891/proxy.pac >/dev/null 2>&1 &&
+     curl -fsS --noproxy '*' --max-time 1 http://127.0.0.1:7892/ >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+[ "$ready" = 1 ] || { echo "ОШИБКА: sing-box, Clash API, PAC или монитор не готов после запуска" >&2; exit 1; }
+load_job failover
+for name in "${JOBS[@]}"; do
+  job_loaded "$name" || { echo "ОШИБКА: служба $name не загружена" >&2; exit 1; }
+done
+ROLLBACK=0
+echo "службы загружены, монитор доступен на http://127.0.0.1:7892/"
 
 if [ "$SYSTEM_PROXY" = 1 ]; then
   echo "==> PAC в настройках сети macOS ($SERVICE)"

@@ -1,17 +1,12 @@
 # sing-box-mac
 
-Основной gRPC и запасной Reality работают на **KG** (`185.224.208.129`). Автопереключение выбирает транспорт внутри KG. **KZ** — старый сервер для ручного возврата через сохранённый профиль. [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md).
+Рабочий профиль **KG** включает три канала. Auto выбирает между gRPC, Reality и Hysteria2. При проверке 1 декабря 2026 без Happ работал Hysteria2. **KZ** проверен как отдельный ручной резерв через Hysteria2. [Приёмка и диагностика](docs/troubleshooting.md#проверка-1-декабря-2026) · [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md)
 
 Всё, что нужно, чтобы поднять на Mac локальный прокси `sing-box` с выходом через рабочий VPS KG в Кыргызстане: конфиг, PAC, автозапуск, обвязка для Claude, Codex и Thunderbird, документация и тесты. Репозиторий приватный. Секретов в нём нет.
 
 ## Что это делает
 
-```
-приложение ──> PAC (127.0.0.1:7891) ──> нужный домен? ──да──> sing-box (127.0.0.1:7890) ──┬─ основной: VLESS+gRPC+TLS :443 ──┐
-                                         └─нет──> напрямую                                 └─ резерв:   VLESS+Reality+Vision :8443 ┴─> VPS (KG) ──> интернет
-```
-
-Два канала на один и тот же VPS. Основной gRPC, резерв Reality. Сторож `failover.sh` (launchd, раз в 30 с) переключает на резерв после 2 провалов основного подряд и возвращает после 3 удачных проверок. Подробности: [docs/architecture.md](docs/architecture.md#каналы-и-переключение).
+Приложения подключаются через PAC или напрямую к локальному HTTP/SOCKS5-прокси `127.0.0.1:7890`. Auto держит один канал и проверяет все настроенные каждые 30 секунд. Приоритет — gRPC → Reality → Hysteria2. Переключение происходит после двух неудачных проверок подряд, возврат на канал выше по приоритету — после трёх успешных. [Схема и алгоритм](docs/architecture.md#каналы-и-переключение)
 
 | Что идёт через VPS | Как попадает в sing-box |
 |---|---|
@@ -24,7 +19,7 @@
 
 ## Быстрый старт на новом Mac
 
-Нужны: Homebrew, `jq` (для `claude-vps-on`), файл `secrets.env`.
+Нужны Homebrew, Python 3, `jq` для `claude-vps-on` и файл `secrets.env`. Рабочий профиль проверен с sing-box 1.14.0. Для тестов нужен Python 3.11 или новее.
 
 ```bash
 gh repo clone Sn0w4all/sing-box-mac ~/dev/sing-box-mac
@@ -40,9 +35,21 @@ scripts/install.sh --secrets /путь/к/secrets.env
 ```
 
 3. В `~/.zshrc` добавить `source ~/dev/sing-box-mac/shell/claude-vps.zsh`, открыть новое окно терминала, затем `claude-vps-on`. Если в `~/.zshrc` уже есть старая встроенная копия функций (блок `# --- Claude через VPS ---`), её удалить: иначе работает она, а не версия из репозитория. Проверка: `functions claude-vps-off | grep -c Thunderbird` даёт `2` (`type` в zsh тело функции не показывает и всегда даёт 0).
-4. Проверка: `scripts/status.sh` (все строки должны быть OK).
+4. Запустить `scripts/status.sh`. Проверить выход через VPS и свежий статус хотя бы одного канала. [Как читать результат](docs/troubleshooting.md)
 
-`install.sh` идемпотентен: перед перезаписью делает копии `*.bak-ДАТА`, проверяет конфиг через `sing-box check`, перезапускает launchd-сервисы.
+## Управление
+
+Панель [127.0.0.1:7892](http://127.0.0.1:7892/) показывает текущий канал, режим, задержки и очередь Telegram. Для ручной фиксации и возврата в Auto используй команды из каталога проекта.
+
+```bash
+scripts/failover.sh select vps-hysteria2
+scripts/failover.sh auto
+scripts/failover.sh status
+```
+
+После подключения `shell/claude-vps.zsh` эти же команды доступны через `claude-vps-channel`. При установке с `--no-system-proxy` системный PAC сохраняет прежнее состояние. [Настройка Telegram-оповещений](docs/architecture.md#мониторинг-и-оповещения)
+
+`install.sh` валидирует профиль и plist до перезапуска. При сбое запуска или локальных проверок восстановит прежние файлы и набор загруженных служб. [Обновление и откат](docs/troubleshooting.md#обновление-и-откат)
 
 ## Состав репозитория
 
@@ -50,8 +57,9 @@ scripts/install.sh --secrets /путь/к/secrets.env
 |---|---|
 | `config/singbox.json.template` | конфиг sing-box с плейсхолдерами `__VPS_HOST__` и т.п. |
 | `config/proxy.pac` | какие домены идут через прокси (без секретов) |
-| `launchd/*.plist.template` | автозапуск sing-box, PAC-сервера (порт 7891) и сторожа каналов |
-| `scripts/failover.sh` | сторож: переключает селектор `proxy` между `vps-grpc` и `vps-reality` |
+| `launchd/*.plist.template` | автозапуск sing-box, PAC-сервера, сторожа и локальной панели |
+| `scripts/failover.sh`, `failover.py` | автоматический и ручной выбор канала, снимок состояния и очередь алертов |
+| `scripts/monitor.py` | локальная панель статуса каналов на порту 7892 |
 | `launchd/legacy/` | старый autossh-туннель, **не работает**, оставлен как справка |
 | `shell/claude-vps.zsh` | `claude-vps-on/off/status`, обёртки `codex` и `openai`; `claude-vps-off` также закрывает Thunderbird |
 | `thunderbird/user.js` | PAC-режим прокси для Thunderbird |
@@ -65,13 +73,15 @@ scripts/install.sh --secrets /путь/к/secrets.env
 
 В `secrets.env`: `VPS_HOST`, `VPS_PORT`, `VLESS_UUID`, `VLESS_SNI`, `GRPC_SERVICE_NAME`, `VLESS_FLOW` (основной канал) и `REALITY_PORT`, `REALITY_UUID`, `REALITY_SNI`, `REALITY_PUBLIC_KEY`, `REALITY_SHORT_ID` (резерв). Файл в `.gitignore`, тест проверяет, что UUID не попал ни в один отслеживаемый файл. Источник правды для UUID и serviceName — панель 3x-ui на сервере.
 
+Для Hysteria2 возьми из защищённого профиля KG четыре значения и заполни их вместе — `HYSTERIA2_PORT`, `HYSTERIA2_SNI`, `HYSTERIA2_PASSWORD`, `HYSTERIA2_OBFS_PASSWORD`. На рабочем Mac для Wi-Fi задан `HYSTERIA2_BIND_INTERFACE=en0`. При переходе на Ethernet или USB-раздачу сверь имя интерфейса или убери привязку, чтобы sing-box определял его сам. Прежний `secrets.env` без полей Hysteria2 создаёт профиль с двумя каналами. Пароли со специальными символами можно записать как JSON-строки. `export-secrets.sh` использует этот формат для обоих паролей Hysteria2.
+
 ## Тесты
 
 ```bash
 tests/run.sh
 ```
 
-Ничего не ставят и не трогают систему: рендерят шаблоны с синтетическими секретами, проверяют обратную выгрузку `export-secrets.sh`, гоняют `sing-box check`, `plutil -lint`, проверяют логику PAC через `node` на 8 хостах, прогоняют 7 сценариев сторожа на имитации clash API и ищут секреты в git.
+Тесты используют временные файлы и локальный mock Clash API. Они проверяют рендер, экспорт, `sing-box check`, plist, PAC, автоматические и ручные переходы, повторную отправку уведомлений и локальную панель.
 
 ## Связанные репозитории
 

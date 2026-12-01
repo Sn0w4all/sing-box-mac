@@ -11,7 +11,7 @@ OUT="${1:-${HOME}/.config/claude-vps/secrets.env}"
 
 umask 077
 python3 -I - "$SRC" "$OUT" <<'PY'
-import json, sys
+import json, os, sys
 src, out = sys.argv[1], sys.argv[2]
 obs = json.load(open(src))["outbounds"]
 vless = [o for o in obs if o.get("type") == "vless"]
@@ -39,7 +39,24 @@ if r:
         lines.append(f"REALITY_BIND_INTERFACE={r['bind_interface']}")
 else:
     print("ВНИМАНИЕ: в живом конфиге нет Reality-канала, ключи REALITY_* заполни вручную (см. secrets.env.example)", file=sys.stderr)
-open(out, "w").write("\n".join(lines) + "\n")
+h = next((o for o in obs if o.get("tag") == "vps-hysteria2"), None)
+if h:
+    obfs = h.get("obfs") or {}
+    tls = h.get("tls") or {}
+    if (h.get("type") != "hysteria2" or h.get("server") != g["server"] or not h.get("server_port")
+            or h.get("server_ports") or obfs.get("type") != "salamander"
+            or not tls.get("enabled") or tls.get("insecure")):
+        sys.exit("Экспорт поддерживает Hysteria2 на том же VPS с фиксированным портом, Salamander и проверкой TLS")
+    lines += [
+        f"HYSTERIA2_PORT={h['server_port']}",
+        f"HYSTERIA2_SNI={tls['server_name']}",
+        f"HYSTERIA2_PASSWORD={json.dumps(h['password'], ensure_ascii=False)}",
+        f"HYSTERIA2_OBFS_PASSWORD={json.dumps(obfs['password'], ensure_ascii=False)}",
+    ]
+    if h.get("bind_interface"):
+        lines.append(f"HYSTERIA2_BIND_INTERFACE={h['bind_interface']}")
+with open(out, "w", encoding="utf-8") as output:
+    os.fchmod(output.fileno(), 0o600)
+    output.write("\n".join(lines) + "\n")
 PY
-chmod 600 "$OUT"
 echo "записано: $OUT (права 600). Перенеси на другой Mac через менеджер паролей или AirDrop, не через git."

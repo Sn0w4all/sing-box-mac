@@ -20,7 +20,7 @@
     {
       "type": "selector",
       "tag": "proxy",
-      "outbounds": ["vps-grpc", "vps-reality"],
+      "outbounds": ["vps-grpc", "vps-reality", "vps-hysteria2"],
       "default": "vps-grpc",
       "interrupt_exist_connections": false
     },
@@ -61,6 +61,22 @@
           "public_key": "__REALITY_PUBLIC_KEY__",
           "short_id": "__REALITY_SHORT_ID__"
         }
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "vps-hysteria2",
+      "bind_interface": "__HYSTERIA2_BIND_INTERFACE__",
+      "server": "__VPS_HOST__",
+      "server_port": "__HYSTERIA2_PORT__",
+      "password": "__HYSTERIA2_PASSWORD__",
+      "obfs": {
+        "type": "salamander",
+        "password": "__HYSTERIA2_OBFS_PASSWORD__"
+      },
+      "tls": {
+        "enabled": true,
+        "server_name": "__HYSTERIA2_SNI__"
       }
     }
   ],
