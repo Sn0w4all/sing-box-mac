@@ -1,22 +1,37 @@
 #!/usr/bin/env python3
 """Рендер шаблонов. Вызывается из install.sh и tests/run.sh.
 
-  render.py json ШАБЛОН ВЫХОД secrets.env      - подставляет секреты в JSON (*_PORT -> число)
+  render.py json ШАБЛОН ВЫХОД secrets.env [КЛЮЧ=ЗНАЧЕНИЕ...] - рендер профиля sing-box
   render.py text ШАБЛОН ВЫХОД КЛЮЧ=ЗНАЧЕНИЕ... - подставляет __КЛЮЧ__ в обычный текст (plist)
 """
+from html import escape
 import json
+from pathlib import Path
 import re
 import sys
+from urllib.parse import urlsplit
 
 REQUIRED = [
     "VPS_HOST", "VPS_PORT", "VLESS_UUID", "VLESS_SNI", "GRPC_SERVICE_NAME",
     "REALITY_PORT", "REALITY_UUID", "REALITY_SNI", "REALITY_PUBLIC_KEY", "REALITY_SHORT_ID",
 ]
 HYSTERIA2_REQUIRED = ("HYSTERIA2_PORT", "HYSTERIA2_SNI", "HYSTERIA2_PASSWORD", "HYSTERIA2_OBFS_PASSWORD")
-HYSTERIA2_TAG = "vps-hysteria2"
-BIND_INTERFACES = ("REALITY_BIND_INTERFACE", "HYSTERIA2_BIND_INTERFACE")
-OPTIONAL = {"VLESS_FLOW": "", **dict.fromkeys(BIND_INTERFACES, "")}
-PORTS = [k for k in REQUIRED if k.endswith("_PORT")]
+GECKO_REQUIRED = (
+    "GECKO_SERVER", "GECKO_PORT", "GECKO_PASSWORD", "GECKO_OBFS_PASSWORD", "GECKO_SERVER_NAME",
+)
+OPTIONAL_GROUPS = (
+    (HYSTERIA2_REQUIRED, ("HYSTERIA2_BIND_INTERFACE",)),
+    (GECKO_REQUIRED, ("GECKO_BIND_INTERFACE",)),
+    (("TAILSCALE_EXIT_NODE",), ("TAILSCALE_AUTH_KEY", "TAILSCALE_CONTROL_URL")),
+)
+EMPTY_FIELDS = {"REALITY_BIND_INTERFACE"} | {key for _, names in OPTIONAL_GROUPS for key in names}
+OPTIONAL = {"VLESS_FLOW": "", **dict.fromkeys(EMPTY_FIELDS, "")}
+PASSWORDS = {
+    "HYSTERIA2_PASSWORD", "HYSTERIA2_OBFS_PASSWORD", "GECKO_PASSWORD", "GECKO_OBFS_PASSWORD",
+    "TAILSCALE_AUTH_KEY",
+}
+LEGACY_PORTS = ("VPS_PORT", "REALITY_PORT")
+OPTIONAL_PORTS = ("HYSTERIA2_PORT", "GECKO_PORT")
 PLACEHOLDER = re.compile(r"__[A-Z_][A-Z0-9_]*__")
 
 
@@ -31,7 +46,7 @@ def read_env(path):
                 sys.exit(f"{path}:{n}: ожидалось КЛЮЧ=ЗНАЧЕНИЕ")
             k, v = line.split("=", 1)
             key, value = k.strip(), v.strip()
-            if key in ("HYSTERIA2_PASSWORD", "HYSTERIA2_OBFS_PASSWORD") and value.startswith('"'):
+            if key in PASSWORDS and value.startswith('"'):
                 try:
                     env[key] = json.loads(value)
                 except json.JSONDecodeError:
@@ -39,27 +54,55 @@ def read_env(path):
             else:
                 env[key] = value.strip('"').strip("'")
     missing = [k for k in REQUIRED if not env.get(k)]
-    if any(env.get(k) for k in (*HYSTERIA2_REQUIRED, "HYSTERIA2_BIND_INTERFACE")):
-        missing.extend(k for k in HYSTERIA2_REQUIRED if not env.get(k))
+    for required, optional in OPTIONAL_GROUPS:
+        if any(env.get(key) for key in (*required, *optional)):
+            missing.extend(key for key in required if not env.get(key))
     if missing:
         sys.exit("в secrets.env не заполнено: " + ", ".join(missing))
-    for key in PORTS:
+    for key in LEGACY_PORTS:
         if not env[key].isdigit():
             sys.exit(f"{key} должен быть числом")
-    port = env.get("HYSTERIA2_PORT")
-    if port and (not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535):
-        sys.exit("HYSTERIA2_PORT должен быть целым числом от 1 до 65535")
+    for key in OPTIONAL_PORTS:
+        port = env.get(key)
+        if port and (not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535):
+            sys.exit(f"{key} должен быть целым числом от 1 до 65535")
+    if env["TAILSCALE_CONTROL_URL"]:
+        try:
+            control = urlsplit(env["TAILSCALE_CONTROL_URL"])
+            if control.scheme != "https" or not control.hostname or control.username is not None:
+                raise ValueError
+        except ValueError:
+            sys.exit("TAILSCALE_CONTROL_URL должен быть HTTPS URL без учётных данных")
     return env
 
 
-def without_hysteria2(config):
+def active_profile(config, env, awg_enabled):
+    disabled = {
+        tag
+        for tag, enabled in (
+            ("vps-hysteria2", env.get("HYSTERIA2_PORT")),
+            ("vps-amneziawg", awg_enabled),
+            ("vps-tailscale", env.get("TAILSCALE_EXIT_NODE")),
+            ("vps-hysteria2-gecko", env.get("GECKO_PORT")),
+        )
+        if not enabled
+    }
     outbounds = [
-        {**outbound, "outbounds": [tag for tag in outbound["outbounds"] if tag != HYSTERIA2_TAG]}
+        {**outbound, "outbounds": [tag for tag in outbound["outbounds"] if tag not in disabled]}
         if outbound.get("type") == "selector" and outbound.get("tag") == "proxy" else outbound
         for outbound in config["outbounds"]
-        if outbound.get("tag") != HYSTERIA2_TAG
+        if outbound.get("tag") not in disabled
     ]
-    return {**config, "outbounds": outbounds}
+    endpoints = [entry for entry in config.get("endpoints", []) if entry.get("tag") not in disabled]
+    filtered = {key: value for key, value in config.items() if key != "endpoints"}
+    return {**filtered, "outbounds": outbounds, **({"endpoints": endpoints} if endpoints else {})}
+
+
+def include(value, env):
+    if isinstance(value, str) and PLACEHOLDER.fullmatch(value):
+        key = value[2:-2]
+        return key not in EMPTY_FIELDS or bool(env[key])
+    return True
 
 
 def subst(obj, env):
@@ -67,7 +110,7 @@ def subst(obj, env):
         return {
             k: subst(v, env)
             for k, v in obj.items()
-            if not any(v == f"__{name}__" and not env[name] for name in BIND_INTERFACES)
+            if include(v, env)
         }
     if isinstance(obj, list):
         return [subst(v, env) for v in obj]
@@ -75,7 +118,7 @@ def subst(obj, env):
         key = obj[2:-2]
         if key not in env:
             sys.exit(f"неизвестный плейсхолдер {obj}")
-        return int(env[key]) if key in PORTS or key == "HYSTERIA2_PORT" else env[key]
+        return int(env[key]) if key in (*LEGACY_PORTS, *OPTIONAL_PORTS) else env[key]
     return obj
 
 
@@ -85,10 +128,17 @@ def main(argv):
     mode, src, dst = argv[0], argv[1], argv[2]
     if mode == "json":
         env = read_env(argv[3])
+        render_options = dict(option.split("=", 1) for option in argv[4:])
+        tailscale_state = Path(render_options.get("TAILSCALE_STATE_DIR", Path(dst).resolve().parent / "tailscale"))
+        env = {
+            **env,
+            "TAILSCALE_STATE_DIR": str(tailscale_state),
+            "TAILSCALE_TAILDROP_DIR": str(tailscale_state / "Taildrop"),
+        }
         with open(src, encoding="utf-8") as f:
             data = json.load(f)
-        if not env.get("HYSTERIA2_PORT") and "outbounds" in data:
-            data = without_hysteria2(data)
+        if "outbounds" in data:
+            data = active_profile(data, env, render_options.get("AWG_ENABLED") == "1")
         config = subst(data, env)
         with open(dst, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
@@ -98,7 +148,8 @@ def main(argv):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         for k, v in pairs.items():
-            text = text.replace(f"__{k}__", v)
+            value = escape(v, quote=False) if src.endswith(".plist.template") else v
+            text = text.replace(f"__{k}__", value)
         left = sorted(set(PLACEHOLDER.findall(text)))
         if left:
             sys.exit(f"остались неподставленные плейсхолдеры в {src}: {left}")

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.anton.claude-vps.mihomo</string>
+  <key>ProgramArguments</key><array>
+    <string>__MIHOMO_BIN__</string>
+    <string>-d</string><string>__HOME__/.config/claude-vps/mihomo</string>
+    <string>-f</string><string>__HOME__/.config/claude-vps/mihomo.json</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/claude-vps-mihomo.log</string>
+</dict></plist>

@@ -1,6 +1,6 @@
 # sing-box-mac
 
-Рабочий VPS **KG** обслуживает gRPC, Reality и Hysteria2. **KZ** сохранён для ручного отката. [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md)
+Рабочий VPS **KG** обслуживает gRPC, Reality и Hysteria2. Для Gecko, AmneziaWG и Tailscale доступны отдельные профили. До явной команды пользователя на активацию Mac допустимы рендер, `sing-box check` и тесты с заглушками. [Подготовка резервов](docs/kg-reserves.md) · [Инструкция KG](https://github.com/Sn0w4all/vps-infra/blob/main/docs/vps-kg.md)
 
 Конфиги и документация локального прокси sing-box на Mac. Обзор: [README.md](README.md), устройство: [docs/architecture.md](docs/architecture.md).
 

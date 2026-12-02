@@ -20,7 +20,7 @@
     {
       "type": "selector",
       "tag": "proxy",
-      "outbounds": ["vps-grpc", "vps-reality", "vps-hysteria2"],
+      "outbounds": ["vps-grpc", "vps-reality", "vps-hysteria2", "vps-amneziawg", "vps-tailscale", "vps-hysteria2-gecko"],
       "default": "vps-grpc",
       "interrupt_exist_connections": false
     },
@@ -78,6 +78,44 @@
         "enabled": true,
         "server_name": "__HYSTERIA2_SNI__"
       }
+    },
+    {
+      "type": "socks",
+      "tag": "vps-amneziawg",
+      "server": "127.0.0.1",
+      "server_port": 17920,
+      "version": "5"
+    },
+    {
+      "type": "hysteria2",
+      "tag": "vps-hysteria2-gecko",
+      "bind_interface": "__GECKO_BIND_INTERFACE__",
+      "server": "__GECKO_SERVER__",
+      "server_port": "__GECKO_PORT__",
+      "password": "__GECKO_PASSWORD__",
+      "obfs": {
+        "type": "gecko",
+        "password": "__GECKO_OBFS_PASSWORD__"
+      },
+      "tls": {
+        "enabled": true,
+        "server_name": "__GECKO_SERVER_NAME__"
+      }
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "tailscale",
+      "tag": "vps-tailscale",
+      "hostname": "kg-proxy-mac",
+      "state_directory": "__TAILSCALE_STATE_DIR__",
+      "taildrop_directory": "__TAILSCALE_TAILDROP_DIR__",
+      "auth_key": "__TAILSCALE_AUTH_KEY__",
+      "control_url": "__TAILSCALE_CONTROL_URL__",
+      "exit_node": "__TAILSCALE_EXIT_NODE__",
+      "accept_routes": false,
+      "exit_node_allow_lan_access": false,
+      "system_interface": false
     }
   ],
   "route": {

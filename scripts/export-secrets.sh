@@ -13,7 +13,9 @@ umask 077
 python3 -I - "$SRC" "$OUT" <<'PY'
 import json, os, sys
 src, out = sys.argv[1], sys.argv[2]
-obs = json.load(open(src))["outbounds"]
+with open(src, encoding="utf-8") as profile_file:
+    profile = json.load(profile_file)
+obs = profile["outbounds"]
 vless = [o for o in obs if o.get("type") == "vless"]
 # gRPC-канал: тег vps-grpc (старый конфиг: vps)
 g = next(o for o in vless if (o.get("transport") or {}).get("type") == "grpc")
@@ -55,6 +57,31 @@ if h:
     ]
     if h.get("bind_interface"):
         lines.append(f"HYSTERIA2_BIND_INTERFACE={h['bind_interface']}")
+gecko = next((item for item in obs if item.get("tag") == "vps-hysteria2-gecko"), None)
+if gecko:
+    obfs, tls = gecko.get("obfs") or {}, gecko.get("tls") or {}
+    if (gecko.get("type") != "hysteria2" or not gecko.get("server_port")
+            or gecko.get("server_ports") or obfs.get("type") != "gecko"
+            or not tls.get("enabled") or tls.get("insecure")):
+        sys.exit("Экспорт поддерживает Hysteria2 Gecko с фиксированным портом и проверкой TLS")
+    lines += [
+        f"GECKO_SERVER={gecko['server']}",
+        f"GECKO_PORT={gecko['server_port']}",
+        f"GECKO_SERVER_NAME={tls['server_name']}",
+        f"GECKO_PASSWORD={json.dumps(gecko['password'], ensure_ascii=False)}",
+        f"GECKO_OBFS_PASSWORD={json.dumps(obfs['password'], ensure_ascii=False)}",
+    ]
+    if gecko.get("bind_interface"):
+        lines.append(f"GECKO_BIND_INTERFACE={gecko['bind_interface']}")
+tailscale = next((item for item in profile.get("endpoints", []) if item.get("tag") == "vps-tailscale"), None)
+if tailscale:
+    lines.append(f"TAILSCALE_EXIT_NODE={tailscale['exit_node']}")
+    if tailscale.get("auth_key"):
+        lines.append(f"TAILSCALE_AUTH_KEY={json.dumps(tailscale['auth_key'], ensure_ascii=False)}")
+    if tailscale.get("control_url"):
+        lines.append(f"TAILSCALE_CONTROL_URL={tailscale['control_url']}")
+if any(item.get("tag") == "vps-amneziawg" for item in obs):
+    print("AmneziaWG: перенеси профиль mihomo.json отдельно и передай через --mihomo-config", file=sys.stderr)
 with open(out, "w", encoding="utf-8") as output:
     os.fchmod(output.fileno(), 0o600)
     output.write("\n".join(lines) + "\n")

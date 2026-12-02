@@ -13,6 +13,9 @@ CHANNELS = {
     "vps-grpc": ("gRPC", "VLESS · TCP"),
     "vps-reality": ("Reality", "VLESS · TCP"),
     "vps-hysteria2": ("Hysteria2", "QUIC · UDP"),
+    "vps-amneziawg": ("AmneziaWG", "WireGuard · UDP"),
+    "vps-tailscale": ("Tailscale", "Exit node · direct / DERP"),
+    "vps-hysteria2-gecko": ("Hysteria2 Gecko", "QUIC · UDP"),
 }
 HEALTH = {
     "healthy": ("Все каналы доступны", "good"),

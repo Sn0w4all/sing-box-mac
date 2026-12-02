@@ -6,7 +6,10 @@ ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*"; }
 
 echo "== launchd"
-for name in singbox pac monitor; do
+runtime_jobs=(singbox pac monitor)
+awg_plist="$HOME/Library/LaunchAgents/com.anton.claude-vps.mihomo.plist"
+if [ -f "$awg_plist" ]; then runtime_jobs+=(mihomo); fi
+for name in "${runtime_jobs[@]}"; do
   st=$(launchctl print "gui/$UIDN/com.anton.claude-vps.$name" 2>/dev/null | grep -m1 -E '^\s+state' | awk '{print $3}')
   [ "$st" = running ] && ok "$name: running" || bad "$name: ${st:-не загружен}"
 done
@@ -15,6 +18,9 @@ echo "== порты"
 nc -z 127.0.0.1 7890 2>/dev/null && ok "7890 (sing-box mixed)" || bad "7890 не слушается"
 nc -z 127.0.0.1 7891 2>/dev/null && ok "7891 (PAC-сервер)" || bad "7891 не слушается"
 nc -z 127.0.0.1 7892 2>/dev/null && ok "7892 (панель sing-box)" || bad "7892 не слушается"
+if [ -f "$awg_plist" ]; then
+  nc -z 127.0.0.1 17920 2>/dev/null && ok "17920 (AmneziaWG SOCKS)" || bad "17920 не слушается"
+fi
 
 echo "== PAC"
 pac=$(curl -s --max-time 3 http://127.0.0.1:7891/proxy.pac || true)

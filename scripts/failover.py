@@ -18,7 +18,10 @@ from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-PRIORITY = ("vps-grpc", "vps-reality", "vps-hysteria2")
+PRIORITY = (
+    "vps-grpc", "vps-reality", "vps-hysteria2", "vps-amneziawg",
+    "vps-tailscale", "vps-hysteria2-gecko",
+)
 PROBES = ("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204")
 OUTAGES = ("all_down", "engine_down")
 REQUEST_ERRORS = (URLError, OSError, ValueError, AttributeError, TypeError)

@@ -12,7 +12,7 @@
 | PAC-файл | `~/.config/claude-vps/pac/proxy.pac` | решает, какие хосты идут через 7890 |
 | PAC-сервер | launchd `com.anton.claude-vps.pac` | `python3 -m http.server 7891` на `127.0.0.1`, раздаёт каталог `pac/` |
 | Автозапуск sing-box | `~/Library/LaunchAgents/com.anton.claude-vps.singbox.plist` | `RunAtLoad`, `KeepAlive`, лог ошибок в `~/Library/Logs/claude-vps-singbox.log` |
-| Системный PAC | `networksetup` для сервиса `Wi-Fi` | `http://127.0.0.1:7891/proxy.pac` |
+| Системный PAC | только при явном `install.sh --system-proxy` | применяется ко всем приложениям, которые используют системные настройки прокси |
 
 Имена launchd-меток (`com.anton.claude-vps.*`) и каталога `claude-vps` историческое: стек появился ради Claude и разросся.
 
@@ -21,7 +21,7 @@
 ```mermaid
 flowchart LR
   subgraph Mac
-    CD[Claude Desktop / ChatGPT app] -->|системный PAC| PAC
+    OTHER[Остальные приложения] --> D[(напрямую)]
     TB[Thunderbird] -->|свой PAC, type=2| PAC
     CC[Claude Code CLI] -->|HTTPS_PROXY из settings.json| SB
     CX[Codex / openai CLI] -->|обёртка zsh + config.toml| SB
@@ -46,6 +46,9 @@ flowchart LR
 | 1 | `vps-grpc` | VLESS + gRPC + TLS, ALPN h2 | 443/TCP |
 | 2 | `vps-reality` | VLESS + Reality + Vision | 8443/TCP |
 | 3 | `vps-hysteria2` | QUIC, проверка TLS-сертификата, Salamander | 39876/UDP |
+| 4 | `vps-amneziawg` | AmneziaWG 3.1 через локальный SOCKS Mihomo | 39879/UDP |
+| 5 | `vps-tailscale` | Tailscale в userspace, DERP при недоступности прямого соединения | Исходящие соединения к control plane и DERP |
+| 6 | `vps-hysteria2-gecko` | QUIC, проверка TLS-сертификата, Gecko | 39878/UDP |
 
 Раз в 30 секунд сторож запрашивает через Clash API два HTTPS-адреса для каждого настроенного канала. Таймаут каждой пробы — 5 секунд. Канал доступен, если ответил хотя бы один адрес. В панели показывается наименьшая задержка успешной пробы.
 
@@ -58,7 +61,7 @@ scripts/failover.sh select vps-hysteria2
 scripts/failover.sh auto
 ```
 
-Все три транспорта используют один IP KG. При недоступности всего KG используется отдельный ручной профиль KZ. [Результаты сквозных проверок](troubleshooting.md#проверка-1-декабря-2026)
+Все транспорты используют один VPS KG. Gecko, AmneziaWG и Tailscale добавляются по отдельности после подготовки соответствующего профиля. [Подключение резервов](kg-reserves.md)
 
 Что решает PAC (`config/proxy.pac`):
 
@@ -81,7 +84,7 @@ scripts/failover.sh auto
 
 ## Как приложения подключаются
 
-- **Claude Desktop, ChatGPT/Codex app.** Берут системный PAC. Он включён только на сервисе `Wi-Fi` (`networksetup -getautoproxyurl`). На другом сетевом сервисе (Ethernet, USB-раздача) PAC выключен, трафик пойдёт напрямую. Для другого сервиса: `scripts/install.sh --service "Ethernet"`.
+- **Остальные приложения.** При отключённом системном PAC идут напрямую, если у них нет собственных настроек прокси. Состояние PAC для Wi-Fi показывает `networksetup -getautoproxyurl "Wi-Fi"`.
 - **Claude Code.** `claude-vps-on` добавляет в `~/.claude/settings.json` блок `env`: `HTTPS_PROXY`, `HTTP_PROXY` = `http://127.0.0.1:7890`, `NO_PROXY` = `localhost,127.0.0.1,::1`. `claude-vps-off` убирает.
 - **Codex.** Обёртки `codex` и `openai` в `shell/claude-vps.zsh` ставят `HTTPS_PROXY` только на время запуска и только если порт 7890 слушается. Дополнительно в `~/.codex/config.toml` (правится вручную, в репозитории не хранится):
 
@@ -101,11 +104,11 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 | | `claude-vps-on` | `claude-vps-off` |
 |---|---|---|
 | Thunderbird | не трогает (запустить вручную) | **первым шагом штатно закрывает**: без VPS почта Migadu идёт с потерями пакетов |
-| Системный PAC (сервис `Wi-Fi`) | включает | выключает |
-| launchd: sing-box, PAC-сервер, сторож, панель | загружает | выгружает |
+| Системный PAC (сервис `Wi-Fi`) | сохраняет настройку | выключает |
+| launchd: sing-box, PAC-сервер, сторож, панель, Mihomo при наличии профиля AmneziaWG | загружает | выгружает |
 | `~/.claude/settings.json` | добавляет `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | убирает только эти ключи, остальное `env` не трогает |
 
-`claude-vps-status` показывает состояние четырёх служб, PAC, переменную для Claude Code и внешний IP через прокси. `scripts/status.sh` также показывает результат последней проверки всех каналов и состояние Telegram.
+`claude-vps-status` показывает состояние служб, PAC, переменную для Claude Code и внешний IP через прокси. `scripts/status.sh` также показывает результат последней проверки всех каналов и состояние Telegram.
 
 После обоих команд перезапустить Claude Desktop (⌘Q): он читает прокси при старте.
 

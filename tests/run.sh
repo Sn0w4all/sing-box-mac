@@ -159,6 +159,7 @@ kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
 check "failover трёх каналов, ручная фиксация и очередь уведомлений" python3 -IB "$REPO/tests/test_failover.py"
 check "локальная веб-панель" python3 -IB "$REPO/tests/test_monitor.py"
 check "запуск и откат установщика" python3 -IB "$REPO/tests/test_install.py"
+check "рендер и выбор из шести каналов без запуска служб" python3 -IB "$REPO/tests/test_profiles.py"
 
 echo "== claude-vps-off (системные команды подменены заглушками)"
 SB="$TMP/stubs"; mkdir -p "$SB" "$TMP/vhome/.claude"
@@ -177,11 +178,22 @@ check "off закрывает запущенный Thunderbird" grep -q 'osascri
 check "off закрывает Thunderbird раньше, чем гасит прокси" bash -c "[ \$(grep -n osascript '$TMP/calls.log' | cut -d: -f1) -lt \$(grep -n 'launchctl bootout' '$TMP/calls.log' | head -1 | cut -d: -f1) ]"
 check "off выгружает singbox, pac и failover" bash -c "for s in singbox pac failover; do grep -q \"launchctl bootout gui/.*/com.anton.claude-vps.\$s\" '$TMP/calls.log' || exit 1; done"
 check "off выключает системный PAC" grep -q 'networksetup -setautoproxystate Wi-Fi off' "$TMP/calls.log"
+check "off выгружает дополнительный Mihomo" grep -q 'launchctl bootout .*com.anton.claude-vps.mihomo' "$TMP/calls.log"
 check "off убирает прокси из настроек Claude и не трогает остальное" python3 -I -c "
 import json; e=json.load(open('$TMP/vhome/.claude/settings.json'))['env']
 assert e=={'OTHER':'keep'}, e"
 rm -f "$TMP/tb_running"; run_off
 check "off без запущенного Thunderbird не вызывает osascript" bash -c "! grep -q osascript '$TMP/calls.log'"
+: > "$TMP/calls.log"
+HOME="$TMP/vhome" PATH="$SB:$PATH" zsh -fc "source '$REPO/shell/claude-vps.zsh'; claude-vps-on" > "$TMP/on.out" 2>&1
+check "on загружает локальный прокси" grep -q 'launchctl bootstrap .*com.anton.claude-vps.singbox.plist' "$TMP/calls.log"
+check "on сохраняет настройки системного PAC" bash -c "! grep -q networksetup '$TMP/calls.log'"
+check "on без профиля не запускает Mihomo" bash -c "! grep -q mihomo '$TMP/calls.log'"
+mkdir -p "$TMP/vhome/Library/LaunchAgents"
+touch "$TMP/vhome/Library/LaunchAgents/com.anton.claude-vps.mihomo.plist"
+: > "$TMP/calls.log"
+HOME="$TMP/vhome" PATH="$SB:$PATH" zsh -fc "source '$REPO/shell/claude-vps.zsh'; claude-vps-on" > "$TMP/on-awg.out" 2>&1
+check "on с профилем запускает loopback Mihomo" grep -q 'launchctl bootstrap .*com.anton.claude-vps.mihomo.plist' "$TMP/calls.log"
 
 echo "== скрипты"
 for s in install.sh status.sh export-secrets.sh failover.sh; do check "bash -n $s" bash -n "$REPO/scripts/$s"; done
@@ -194,7 +206,8 @@ check "secrets.env в .gitignore" grep -qx 'secrets.env' "$REPO/.gitignore"
 check "secrets.env не отслеживается git" bash -c "cd '$REPO' && ! git ls-files --error-unmatch secrets.env"
 check "файлы telegram.json исключены из Git" bash -c "
 git -C '$REPO' check-ignore --quiet telegram.json &&
-git -C '$REPO' check-ignore --quiet config/telegram.json"
+git -C '$REPO' check-ignore --quiet config/telegram.json &&
+git -C '$REPO' check-ignore --quiet config/mihomo.json"
 
 echo
 [ "$fail" = 0 ] && echo "ВСЕ ТЕСТЫ ПРОШЛИ" || { echo "ЕСТЬ ОШИБКИ"; exit 1; }

@@ -6,11 +6,10 @@
 
 ## Что это делает
 
-Приложения подключаются через PAC или напрямую к локальному HTTP/SOCKS5-прокси `127.0.0.1:7890`. Auto держит один канал и проверяет все настроенные каждые 30 секунд. Приоритет — gRPC → Reality → Hysteria2. Переключение происходит после двух неудачных проверок подряд, возврат на канал выше по приоритету — после трёх успешных. [Схема и алгоритм](docs/architecture.md#каналы-и-переключение)
+Прокси задаётся в выбранных приложениях. С выключенным системным PAC остальной трафик Mac идёт через обычное подключение. Auto держит один канал и проверяет все настроенные каждые 30 секунд. Приоритет — gRPC → Reality → Hysteria2 Salamander → AmneziaWG → Tailscale → Hysteria2 Gecko. Переключение происходит после двух неудачных проверок подряд, возврат на канал выше по приоритету — после трёх успешных. [Схема и алгоритм](docs/architecture.md#каналы-и-переключение) · [Подготовка новых профилей](docs/kg-reserves.md)
 
 | Что идёт через VPS | Как попадает в sing-box |
 |---|---|
-| Claude Desktop, ChatGPT/Codex app, браузерные сайты Claude/OpenAI | системный PAC (сетевой сервис Wi-Fi) |
 | Claude Code (CLI) | `HTTPS_PROXY` в `~/.claude/settings.json`, включает `claude-vps-on` |
 | Codex, OpenAI CLI | функции-обёртки в `shell/claude-vps.zsh` и `~/.codex/config.toml` |
 | Почта Migadu в Thunderbird | PAC с правилом `SOCKS5` + `user.js` в профиле Thunderbird |
@@ -31,7 +30,7 @@ cd ~/dev/sing-box-mac
 
 ```bash
 scripts/install.sh --secrets /путь/к/secrets.env
-# при необходимости: --service "Ethernet", --no-system-proxy, --thunderbird ПАПКА_ПРОФИЛЯ
+# при необходимости: --thunderbird ПАПКА_ПРОФИЛЯ
 ```
 
 3. В `~/.zshrc` добавить `source ~/dev/sing-box-mac/shell/claude-vps.zsh`, открыть новое окно терминала, затем `claude-vps-on`. Если в `~/.zshrc` уже есть старая встроенная копия функций (блок `# --- Claude через VPS ---`), её удалить: иначе работает она, а не версия из репозитория. Проверка: `functions claude-vps-off | grep -c Thunderbird` даёт `2` (`type` в zsh тело функции не показывает и всегда даёт 0).
@@ -47,7 +46,7 @@ scripts/failover.sh auto
 scripts/failover.sh status
 ```
 
-После подключения `shell/claude-vps.zsh` эти же команды доступны через `claude-vps-channel`. При установке с `--no-system-proxy` системный PAC сохраняет прежнее состояние. [Настройка Telegram-оповещений](docs/architecture.md#мониторинг-и-оповещения)
+После подключения `shell/claude-vps.zsh` эти же команды доступны через `claude-vps-channel`. Установщик и `claude-vps-on` по умолчанию сохраняют системные настройки прокси. Если PAC был включён раньше, выключи его командой `networksetup -setautoproxystate "Wi-Fi" off`. [Настройка Telegram-оповещений](docs/architecture.md#мониторинг-и-оповещения)
 
 `install.sh` валидирует профиль и plist до перезапуска. При сбое запуска или локальных проверок восстановит прежние файлы и набор загруженных служб. [Обновление и откат](docs/troubleshooting.md#обновление-и-откат)
 
