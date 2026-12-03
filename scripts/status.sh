@@ -39,6 +39,7 @@ fi
 echo "== выход через VPS"
 ip=$(curl -s --max-time 15 -4 -x http://127.0.0.1:7890 https://api.ipify.org || true)
 [ -n "$ip" ] && ok "внешний IP через прокси: $ip" || bad "прокси не отвечает"
+python3 -I "$(dirname "$0")/codex-tun.py" status
 
 echo "== каналы (selector proxy, clash API 127.0.0.1:9090)"
 if launchctl print "gui/$UIDN/com.anton.claude-vps.failover" >/dev/null 2>&1; then

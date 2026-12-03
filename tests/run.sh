@@ -199,6 +199,12 @@ echo "== скрипты"
 for s in install.sh status.sh export-secrets.sh failover.sh; do check "bash -n $s" bash -n "$REPO/scripts/$s"; done
 check "zsh -n claude-vps.zsh" zsh -n "$REPO/shell/claude-vps.zsh"
 check "python: синтаксис render.py" python3 -I -c "import ast; ast.parse(open('$REPO/scripts/render.py', encoding='utf-8').read())"
+check "Codex TUN: правила" python3 -IB "$REPO/tests/test_codex_tun.py"
+check "Codex TUN: синтаксис установщика" bash -n "$REPO/scripts/install-codex-tun.sh"
+check "Codex TUN: LaunchDaemon plist" plutil -lint "$REPO/launchd/com.anton.claude-vps.codex-tun.plist"
+if command -v sing-box >/dev/null; then
+  check "Codex TUN: конфигурация sing-box" sing-box check -c "$REPO/config/codex-tun.json"
+fi
 
 echo "== секреты"
 check "в отслеживаемых файлах нет UUID" bash -c "cd '$REPO' && ! git ls-files -z | xargs -0 grep -IlE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | grep -vE 'secrets.env.example|tests/run.sh'"

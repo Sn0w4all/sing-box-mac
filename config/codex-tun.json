@@ -1,0 +1,40 @@
+{
+  "log": {"level": "warn", "timestamp": true},
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "codex-tun",
+      "address": ["198.18.222.1/30", "fdfe:dcba:9876::1/126"],
+      "auto_route": true,
+      "dns_mode": "disabled",
+      "stack": "gvisor",
+      "mtu": 1400,
+      "route_exclude_address": [
+        "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
+        "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks", "tag": "kg", "server": "127.0.0.1", "server_port": 7890,
+      "version": "5", "bind_interface": "lo0"
+    },
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "rules": [
+      {
+        "process_path_regex": [
+          "^/Applications/(ChatGPT|Codex)\\.app/Contents/",
+          "^/opt/homebrew/(lib/node_modules/@openai/codex|Cellar/codex)/.+/codex$"
+        ],
+        "action": "route",
+        "outbound": "kg"
+      }
+    ],
+    "final": "direct"
+  }
+}

@@ -12,6 +12,7 @@
 | PAC-файл | `~/.config/claude-vps/pac/proxy.pac` | решает, какие хосты идут через 7890 |
 | PAC-сервер | launchd `com.anton.claude-vps.pac` | `python3 -m http.server 7891` на `127.0.0.1`, раздаёт каталог `pac/` |
 | Автозапуск sing-box | `~/Library/LaunchAgents/com.anton.claude-vps.singbox.plist` | `RunAtLoad`, `KeepAlive`, лог ошибок в `~/Library/Logs/claude-vps-singbox.log` |
+| Codex TUN | `/Library/LaunchDaemons/com.anton.claude-vps.codex-tun.plist` | системная служба, начинает маршрутизацию после проверки основного SOCKS |
 | Системный PAC | только при явном `install.sh --system-proxy` | применяется ко всем приложениям, которые используют системные настройки прокси |
 
 Имена launchd-меток (`com.anton.claude-vps.*`) и каталога `claude-vps` историческое: стек появился ради Claude и разросся.
@@ -21,12 +22,20 @@
 ```mermaid
 flowchart LR
   subgraph Mac
-    OTHER[Остальные приложения] --> D[(напрямую)]
+    OTHER[Остальные приложения] -->|внешний трафик TUN| TUN[Codex TUN · gVisor]
+    APP[ChatGPT Desktop и Codex] -->|правила по процессам| TUN
+    TUN -->|остальные процессы| D[(Прямой выход Wi-Fi или Ethernet)]
+    TUN -->|выбранные процессы · SOCKS5| SB
+    DAEMON[Системный LaunchDaemon] -.->|после проверки SOCKS| TUN
+    MCP[Chrome DevTools MCP · свой Chrome] -->|явный HTTP-прокси| SB
+    COMET[Comet] -->|через VPS по переключателю| SB
+    COMET -->|по умолчанию| TUN
+    MON -.->|режим браузера| COMET
     TB[Thunderbird] -->|свой PAC, type=2| PAC
     CC[Claude Code CLI] -->|HTTPS_PROXY из settings.json| SB
     CX[Codex / openai CLI] -->|обёртка zsh + config.toml| SB
     PAC{{proxy.pac :7891}} -->|PROXY / SOCKS5| SB[sing-box :7890, селектор proxy]
-    PAC -->|остальное| D[(напрямую)]
+    PAC -->|остальное| TUN
     FO[failover.sh, раз в 30 с] -.->|Clash API :9090| SB
     FO --> STATE[state.json]
     STATE --> MON[Панель :7892]
@@ -35,7 +44,13 @@ flowchart LR
   SB -->|основной: VLESS + gRPC + TLS :443| VPS[VPS KG, 3x-ui / Xray]
   SB -.->|резерв: VLESS + Reality + Vision :8443| VPS
   SB -.->|резерв: Hysteria2 UDP :39876| HY2[VPS KG, Hysteria2]
-  VPS --> NET[(интернет)]
+  SB -.->|резерв: локальный SOCKS Mihomo| AWG[VPS KG · AmneziaWG]
+  SB -.->|резерв: Tailscale, при необходимости DERP| TS[VPS KG · exit node]
+  SB -.->|резерв: Gecko UDP :39878| HY2
+  D --> NET[(интернет)]
+  AWG --> NET
+  TS --> NET
+  VPS --> NET
   HY2 --> NET
 ```
 
@@ -84,7 +99,7 @@ scripts/failover.sh auto
 
 ## Как приложения подключаются
 
-- **Остальные приложения.** При отключённом системном PAC идут напрямую, если у них нет собственных настроек прокси. Состояние PAC для Wi-Fi показывает `networksetup -getautoproxyurl "Wi-Fi"`.
+- **Остальные приложения.** При выключенном системном PAC используют обычное подключение. Активный TUN пропускает их внешний трафик через outbound `direct`. Loopback, локальные подсети и multicast исключены из захвата.
 - **Claude Code.** `claude-vps-on` добавляет в `~/.claude/settings.json` блок `env`: `HTTPS_PROXY`, `HTTP_PROXY` = `http://127.0.0.1:7890`, `NO_PROXY` = `localhost,127.0.0.1,::1`. `claude-vps-off` убирает.
 - **Codex.** Обёртки `codex` и `openai` в `shell/claude-vps.zsh` ставят `HTTPS_PROXY` только на время запуска и только если порт 7890 слушается. Дополнительно в `~/.codex/config.toml` (правится вручную, в репозитории не хранится):
 
@@ -95,6 +110,7 @@ HTTP_PROXY = "http://127.0.0.1:7890"
 NO_PROXY = "localhost,127.0.0.1,::1"
 ```
 
+- **ChatGPT Desktop и интерфейс Codex.** [Codex TUN](codex-tun.md) направляет внешние соединения выбранных процессов в действующий локальный SOCKS. Автозапуск управляется отдельным системным LaunchDaemon. Системный DNS сохраняет настройки сети. Chrome DevTools MCP получает прокси отдельно.
 - **Thunderbird.** `network.proxy.type=2` и `autoconfig_url` на тот же PAC (файл `thunderbird/user.js`). Работает независимо от системного PAC. Подробности и причины: [migadu-thunderbird.md](migadu-thunderbird.md).
 
 ### Выключатель: `claude-vps-on` и `claude-vps-off`
