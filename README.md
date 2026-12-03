@@ -4,7 +4,7 @@
 
 Всё, что нужно, чтобы поднять на Mac локальный прокси `sing-box` с выходом через рабочий VPS KG в Кыргызстане: конфиг, PAC, автозапуск, обвязка для Claude, Codex и Thunderbird, документация и тесты. Репозиторий приватный. Секретов в нём нет.
 
-[Архитектурная схема в HTML](docs/architecture.html) · [Техническое описание](docs/architecture.md)
+[Интерактивное описание продукта](docs/product-overview.html) · [Архитектурная схема в HTML](docs/architecture.html) · [Техническое описание](docs/architecture.md)
 
 ## Что это делает
 
