@@ -3,7 +3,7 @@
 #
 #   scripts/install.sh [--secrets ФАЙЛ] [--system-proxy [--service "Wi-Fi"]]
 #                      [--thunderbird ПАПКА_ПРОФИЛЯ] [--render-only КАТАЛОГ]
-#                      [--mihomo-config ФАЙЛ [--mihomo-bin ПУТЬ]]
+#                      [--mihomo-config ФАЙЛ [--mihomo-bin ПУТЬ]] [--expected-exit-ip IPv4]
 #
 # --render-only КАТАЛОГ  только отрендерить файлы туда, систему не трогать (так работают тесты)
 # --thunderbird          скопировать thunderbird/user.js в профиль (Thunderbird должен быть закрыт)
@@ -22,6 +22,10 @@ TB_PROFILE=""
 RENDER_ONLY=""
 MIHOMO_CONFIG=""
 MIHOMO_BIN=""
+EXPECTED_IP="${CVPS_EXPECTED_EXIT_IP:-}"
+LOCK_HELD=0
+if [ "${1:-}" = --operation-lock-held ]; then LOCK_HELD=1; shift; fi
+ORIGINAL_ARGS=("$@")
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,6 +37,7 @@ while [ $# -gt 0 ]; do
     --render-only) RENDER_ONLY="$2"; shift 2 ;;
     --mihomo-config) MIHOMO_CONFIG="$2"; shift 2 ;;
     --mihomo-bin) MIHOMO_BIN="$2"; shift 2 ;;
+    --expected-exit-ip) EXPECTED_IP="$2"; shift 2 ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
   esac
@@ -102,6 +107,11 @@ if [ -n "$RENDER_ONLY" ]; then
   exit 0
 fi
 
+if [ "$LOCK_HELD" = 0 ]; then
+  exec "$PYTHON_BIN" -IB "$REPO/scripts/operation-lock.py" /bin/bash "$0" --operation-lock-held \
+    ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+fi
+
 if ! command -v sing-box >/dev/null; then
   command -v brew >/dev/null || { echo "нужен Homebrew (https://brew.sh)" >&2; exit 1; }
   brew install sing-box
@@ -112,6 +122,11 @@ LA="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"
 STAGE="$(mktemp -d)"
 ROLLBACK=0
+CORE_CHANGED=0
+EGRESS="$REPO/scripts/check-egress.py"
+PAC_PATH=
+PAC_ENABLED=
+PAC_PENDING=0
 
 job_target() { printf '%s/com.anton.claude-vps.%s' "$DOMAIN" "$1"; }
 job_loaded() { launchctl print "$(job_target "$1")" >/dev/null 2>&1; }
@@ -122,7 +137,7 @@ job_running() {
 }
 
 clash_ready() {
-  curl -fsS --noproxy '*' --max-time 1 http://127.0.0.1:9090/proxies/proxy 2>/dev/null |
+  curl -q -fsS --noproxy '*' --max-time 1 http://127.0.0.1:9090/proxies/proxy 2>/dev/null |
     "$PYTHON_BIN" -I -c '
 import json
 import sys
@@ -192,24 +207,56 @@ visit_files() {
 }
 
 restore_stack() {
-  local name failed=0
+  local name failed=0 egress_failed=0
+  if [ "$CORE_CHANGED" = 0 ]; then
+    if [ -f "$STAGE/failover.loaded" ] && ! job_loaded failover; then load_job failover; fi
+    return
+  fi
   for name in failover monitor pac singbox mihomo; do unload_job "$name" || failed=1; done
+  [ "$failed" = 0 ] || return 1
   visit_files replace_file "$STAGE/old" || failed=1
-  for name in "${ALL_JOBS[@]}"; do
+  if [ -f "$STAGE/failover-started" ]; then
+    replace_file "$STAGE/old/state.json" "$CFG/failover/state.json" || failed=1
+  fi
+  for name in mihomo singbox pac monitor; do
     if [ -f "$STAGE/$name.loaded" ]; then load_job "$name" || failed=1; fi
   done
+  if [ "$failed" = 0 ] && [ -f "$STAGE/singbox.loaded" ]; then
+    "$PYTHON_BIN" -IB "$EGRESS" restore "$STAGE/selector.json" || egress_failed=1
+  fi
+  if [ -f "$STAGE/failover.loaded" ]; then load_job failover || failed=1; fi
+  for name in "${ALL_JOBS[@]}"; do
+    if [ -f "$STAGE/$name.loaded" ]; then
+      job_loaded "$name" || failed=1
+    elif job_loaded "$name"; then
+      failed=1
+    fi
+  done
+  [ "$failed" = 0 ] || return 1
+  if [ "$egress_failed" = 1 ]; then return 2; fi
+}
+
+restore_pac() {
+  local failed=0
+  networksetup -setautoproxyurl "$SERVICE" "$PAC_PATH" || failed=1
+  networksetup -setautoproxystate "$SERVICE" "$PAC_ENABLED" || failed=1
+  PAC_PENDING=0
   return "$failed"
 }
 
 finish() {
-  local result="$1"
+  local result="$1" restore_result=0
+  trap '' INT TERM
+  if [ "$PAC_PENDING" = 1 ] && ! restore_pac; then
+    echo "Частичный результат: прокси работает, откат PAC завершился с ошибкой." >&2
+  fi
   if [ "$result" -ne 0 ] && [ "$ROLLBACK" = 1 ]; then
-    if restore_stack; then
-      echo "Откат выполнен. Прежние файлы и состояние служб восстановлены." >&2
-    else
-      echo "ОШИБКА: откат завершился с ошибкой. Снимок сохранён в $STAGE/old." >&2
-      return
-    fi
+    restore_stack || restore_result=$?
+    case "$restore_result" in
+      0) echo "Откат выполнен. Прежнее состояние служб подтверждено." >&2 ;;
+      2) echo "Прежние файлы и службы восстановлены, внешний выход не подтверждён. Снимок: $STAGE." >&2; return ;;
+      *) echo "ОШИБКА: откат завершился с ошибкой. Снимок: $STAGE." >&2; return ;;
+    esac
   fi
   rm -rf "$STAGE"
 }
@@ -217,6 +264,37 @@ finish() {
 trap 'finish "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+"$PYTHON_BIN" -IB "$EGRESS" validate "$EXPECTED_IP"
+
+if [ "$SYSTEM_PROXY" = 1 ]; then
+  pac_before="$(LC_ALL=C networksetup -getautoproxyurl "$SERVICE")"
+  PAC_PATH="$(printf '%s\n' "$pac_before" | sed -n 's/^URL: //p')"
+  case "$(printf '%s\n' "$pac_before" | sed -n 's/^Enabled: //p')" in
+    Yes) PAC_ENABLED=on ;;
+    No) PAC_ENABLED=off ;;
+    *) echo "Не удалось определить предыдущее состояние PAC ($SERVICE)." >&2; exit 1 ;;
+  esac
+  if [ "$PAC_PATH" = "(null)" ]; then PAC_PATH=; fi
+fi
+thunderbird_closed() {
+  local process_status=0
+  pgrep -ix thunderbird >/dev/null || process_status=$?
+  case "$process_status" in
+    1) return 0 ;;
+    0) echo "Закрой Thunderbird перед настройкой профиля." >&2 ;;
+    *) echo "Не удалось определить состояние Thunderbird." >&2 ;;
+  esac
+  return 1
+}
+
+if [ -n "$TB_PROFILE" ]; then
+  if [ ! -d "$TB_PROFILE" ] || [ ! -w "$TB_PROFILE" ] || [ -d "$TB_PROFILE/user.js" ]; then
+    echo "Недоступен профиль Thunderbird: $TB_PROFILE" >&2
+    exit 1
+  fi
+  thunderbird_closed || exit 1
+fi
 
 echo "==> Проверка нового профиля"
 render "$STAGE/new" "$HOME" "$SINGBOX_BIN" "$CFG/tailscale"
@@ -250,7 +328,15 @@ done
 
 echo "==> launchd (перезапуск)"
 ROLLBACK=1
-for name in failover monitor pac singbox mihomo; do unload_job "$name"; done
+unload_job failover
+snapshot_file "$STAGE/old/state.json" "$CFG/failover/state.json"
+if [ -f "$STAGE/singbox.loaded" ]; then
+  "$PYTHON_BIN" -IB "$EGRESS" snapshot "$CFG/failover/state.json" > "$STAGE/selector.json"
+else
+  "$PYTHON_BIN" -IB "$EGRESS" snapshot "$CFG/failover/state.json" --offline > "$STAGE/selector.json"
+fi
+CORE_CHANGED=1
+for name in monitor pac singbox mihomo; do unload_job "$name"; done
 visit_files replace_file "$STAGE/new"
 for name in "${JOBS[@]}"; do
   if [ "$name" != failover ]; then load_job "$name"; fi
@@ -271,6 +357,8 @@ for attempt in $(seq 1 20); do
   sleep 0.5
 done
 [ "$ready" = 1 ] || { echo "ОШИБКА: sing-box, Clash API, PAC, монитор или Mihomo не готов после запуска" >&2; exit 1; }
+"$PYTHON_BIN" -IB "$EGRESS" accept "$STAGE/selector.json" --expected "$EXPECTED_IP"
+: > "$STAGE/failover-started"
 load_job failover
 for name in "${JOBS[@]}"; do
   job_loaded "$name" || { echo "ОШИБКА: служба $name не загружена" >&2; exit 1; }
@@ -278,17 +366,45 @@ done
 ROLLBACK=0
 echo "службы загружены, монитор доступен на http://127.0.0.1:7892/"
 
+partial=0
 if [ "$SYSTEM_PROXY" = 1 ]; then
   echo "==> PAC в настройках сети macOS ($SERVICE)"
-  networksetup -setautoproxyurl "$SERVICE" "http://127.0.0.1:7891/proxy.pac"
-  networksetup -setautoproxystate "$SERVICE" on
+  PAC_PENDING=1
+  if networksetup -setautoproxyurl "$SERVICE" "http://127.0.0.1:7891/proxy.pac" &&
+     networksetup -setautoproxystate "$SERVICE" on; then
+    PAC_PENDING=0
+  else
+    if restore_pac; then
+      echo "Частичный результат: прокси работает, прежнее состояние PAC восстановлено." >&2
+    else
+      echo "Частичный результат: прокси работает, откат PAC завершился с ошибкой." >&2
+    fi
+    partial=1
+  fi
 fi
+
+apply_thunderbird() {
+  local user_js="$TB_PROFILE/user.js" backup=
+  thunderbird_closed || return 1
+  if [ -f "$user_js" ]; then
+    backup="$(mktemp "$user_js.bak-$stamp.XXXXXX")" || return 1
+    if ! cp "$user_js" "$backup"; then rm -f "$backup"; return 1; fi
+  fi
+  if ! replace_file "$REPO/thunderbird/user.js" "$user_js"; then
+    if [ -n "$backup" ]; then rm -f "$backup"; fi
+    return 1
+  fi
+  if [ -n "$backup" ]; then echo "Прежний user.js сохранён в $backup"; fi
+}
 
 if [ -n "$TB_PROFILE" ]; then
   echo "==> Thunderbird user.js -> $TB_PROFILE"
-  pgrep -x thunderbird >/dev/null && { echo "закрой Thunderbird и запусти снова" >&2; exit 1; }
-  cp "$REPO/thunderbird/user.js" "$TB_PROFILE/user.js"
+  if ! apply_thunderbird; then
+    echo "Частичный результат: прокси работает, Thunderbird не настроен." >&2
+    partial=1
+  fi
 fi
+[ "$partial" = 0 ] || exit 1
 
 cat <<EOF
 

@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "failover.sh"
@@ -36,14 +36,18 @@ class ClashHandler(BaseHTTPRequestHandler):
             if not self.server.engine_up:
                 self.reply(503)
                 return
-            self.reply(200, {"now": self.server.selected, "all": self.server.channels})
+            response = {
+                "type": "Selector", "now": self.server.selected, "all": self.server.channels,
+                **self.server.selector_override,
+            }
+            self.reply(200, response)
             return
 
         parts = path.strip("/").split("/")
         if len(parts) != 3 or parts[0] != "proxies" or parts[2] != "delay":
             self.reply(404)
             return
-        channel = parts[1]
+        channel = unquote(parts[1])
         if channel not in self.server.channels:
             self.reply(404)
             return
@@ -82,6 +86,7 @@ class ClashServer(ThreadingHTTPServer):
         self.delays = {GRPC: 120, REALITY: 55, HYSTERIA: 22}
         self.engine_up = True
         self.reject_switch = False
+        self.selector_override = {}
         self.switches = []
         self.probes = []
         self.probe_barrier = None
@@ -173,6 +178,50 @@ class FailoverTest(unittest.TestCase):
         self.server.delays[GRPC] = 120
         self.assertEqual(self.cycle(2)["selected"], REALITY)
         self.assertEqual(self.cycle()["selected"], GRPC)
+
+    def test_selector_order_drives_fallback_and_return(self):
+        self.server.channels = (HYSTERIA, GRPC, REALITY)
+        self.server.selected = HYSTERIA
+        self.server.delays[HYSTERIA] = None
+        self.assertEqual(self.cycle()["selected"], HYSTERIA)
+        self.assertEqual(self.cycle()["selected"], GRPC)
+
+        self.server.delays[HYSTERIA] = 300
+        self.assertEqual(self.cycle(2)["selected"], GRPC)
+        state = self.cycle()
+        self.assertEqual(state["selected"], HYSTERIA)
+        self.assertEqual(tuple(state["channels"]), self.server.channels)
+
+    def test_manual_selection_accepts_a_new_tag_from_the_active_profile(self):
+        channel = "extra transport+1"
+        self.server.channels = (GRPC, channel)
+        self.server.delays[channel] = 70
+        self.cycle()
+        self.run_cli("select", channel)
+        self.assertEqual(self.cycle()["selected"], channel)
+        self.assertEqual(self.state()["channels"][channel]["delay_ms"], 70)
+        self.run_cli("select", REALITY, expected_success=False)
+        self.assertEqual(self.state()["manual_target"], channel)
+
+    def test_invalid_selector_responses_do_not_probe_or_switch(self):
+        for changes in (
+            {"type": "URLTest"},
+            {"type": None},
+            {"all": GRPC},
+            {"all": [GRPC, GRPC]},
+            {"all": [GRPC, 7]},
+            {"all": [GRPC, ""]},
+            {"all": [GRPC, "\n"]},
+            {"all": []},
+            {"now": REALITY, "all": [GRPC]},
+        ):
+            with self.subTest(changes=changes):
+                self.server.selector_override = changes
+                self.server.probes.clear()
+                self.server.switches.clear()
+                self.assertEqual(self.cycle()["health"], "engine_down")
+                self.assertEqual(self.server.probes, [])
+                self.assertEqual(self.server.switches, [])
 
     def test_wake_after_gap_resets_the_failure_streak(self):
         self.cycle()

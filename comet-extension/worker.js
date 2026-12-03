@@ -72,25 +72,29 @@ async function requestedMode() {
 }
 
 async function synchronize() {
-  let settings = await readSettings();
+  const settings = await readSettings();
   if (![MANAGED, AVAILABLE].includes(settings.levelOfControl)) {
     return actualStatus();
   }
 
-  // Loopback requests bypass Chromium's proxy. The sole proxy has no DIRECT fallback.
-  if (settings.levelOfControl !== MANAGED || managedMode(settings.value) === "other") {
-    settings = await setMode("direct");
-  }
-
+  // Chromium bypasses the proxy for loopback. Read the saved mode before
+  // writing anything so a requested proxy goes straight to fixed_servers.
   let desired;
   try {
     desired = await requestedMode();
   } catch {
-    panelMessage = "Панель недоступна. Сохранён последний режим Comet.";
+    if (settings.levelOfControl === AVAILABLE) {
+      await setMode("direct");
+      panelMessage = "Панель недоступна. Применён начальный прямой режим.";
+    } else {
+      panelMessage = "Панель недоступна. Сохранён последний режим Comet.";
+    }
     return actualStatus();
   }
 
-  if (managedMode(settings.value) !== desired) await setMode(desired);
+  if (settings.levelOfControl !== MANAGED || managedMode(settings.value) !== desired) {
+    await setMode(desired);
+  }
   panelMessage = "Режим сверён с локальной панелью.";
   return actualStatus();
 }

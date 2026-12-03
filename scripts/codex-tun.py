@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,12 +26,87 @@ KG_IP = ipaddress.IPv4Address("185.224.208.129")
 TUN_ADDRESS = "198.18.222.1"
 TARGET_IP = "1.1.1.1"
 CONTROL_IP = "1.0.0.1"
+NETWORK_POLL_SECONDS = 5
+
+
+class NetworkSignature(NamedTuple):
+    interface: str
+    service: str
+    gateway: str
+    ipv6_gateway: str
+
+
+def scutil_value(key):
+    result = subprocess.run(
+        ["/usr/sbin/scutil"], input=f"show {key}\nquit\n",
+        capture_output=True, text=True, check=True, timeout=3,
+    )
+    return result.stdout
+
+
+def network_signature():
+    try:
+        ipv4, ipv6 = (
+            dict(re.findall(r"^\s*(PrimaryInterface|PrimaryService|Router)\s*:\s*(\S+)",
+                            scutil_value(f"State:/Network/Global/{family}"), re.MULTILINE))
+            for family in ("IPv4", "IPv6")
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    interface = ipv4.get("PrimaryInterface", "")
+    gateway = ipv4.get("Router", "")
+    if not re.fullmatch(r"en[0-9]+", interface) or not gateway:
+        return None
+    ipv6_gateway = ipv6.get("Router", "") if ipv6.get("PrimaryInterface") == interface else ""
+    return NetworkSignature(interface, ipv4.get("PrimaryService", ""), gateway, ipv6_gateway)
+
+
+def network_description(network):
+    if network is None:
+        return "физический маршрут не определён"
+    ipv6 = "доступен" if network.ipv6_gateway else "не определён"
+    return f"{network.interface}, IPv6 {ipv6}"
+
+
+def watch_network(process, baseline, recover):
+    reported = pending = baseline
+    while True:
+        try:
+            process.wait(timeout=NETWORK_POLL_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            return False
+
+        current = network_signature()
+        if current != pending:
+            pending = current
+            continue
+        if current == reported:
+            continue
+        reported = current
+        print(f"Codex TUN: изменился физический маршрут ({network_description(current)}).", flush=True)
+        if baseline is None:
+            baseline = current
+        elif recover and current is not None and current != baseline:
+            return True
+
+
+def owned_tun_interface():
+    output = subprocess.check_output(["/sbin/ifconfig"], text=True, timeout=3)
+    interface = ""
+    for line in output.splitlines():
+        head = re.match(r"^(\S+): flags=", line)
+        if head:
+            interface = head[1]
+        if (re.fullmatch(r"utun[0-9]+", interface)
+                and line.split()[:2] in (["inet", TUN_ADDRESS], ["inet", "172.28.222.1"])):
+            return interface
+    return ""
 
 
 def tun_active():
-    output = subprocess.check_output(["/sbin/ifconfig"], text=True, timeout=3)
-    return any(line.split()[:2] in (["inet", TUN_ADDRESS], ["inet", "172.28.222.1"])
-               for line in output.splitlines())
+    return bool(owned_tun_interface())
 
 
 def internet_interface(destination=TARGET_IP):
@@ -80,9 +156,9 @@ def create_probe(directory):
     return probe
 
 
-def check_config(config):
+def check_config(config, sing_box=SING_BOX):
     subprocess.run(
-        [SING_BOX, "check", "-c", "/dev/stdin"], input=config, text=True, check=True, timeout=5,
+        [sing_box, "check", "-c", "/dev/stdin"], input=config, text=True, check=True, timeout=5,
     )
 
 
@@ -91,7 +167,8 @@ def wait_for_tun(process):
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(f"sing-box завершился при запуске, код {process.returncode}")
-        if tun_active() and internet_interface().startswith("utun"):
+        interface = owned_tun_interface()
+        if interface and internet_interface() == interface:
             return
         time.sleep(0.2)
     raise RuntimeError("маршрут через новый utun не появился")
@@ -188,15 +265,19 @@ def stop(process):
             raise RuntimeError(
                 f"остановка TUN не подтверждена, проверь sudo-процесс {process.pid}"
             ) from error
-    if tun_active():
-        raise RuntimeError("интерфейс TUN остался активен, останови процесс sing-box с конфигом codex-tun")
+    deadline = time.monotonic() + 3
+    while tun_active():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("интерфейс TUN остался активен, останови процесс sing-box с конфигом codex-tun")
+        time.sleep(0.2)
 
 
 def interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def run_tun(config, probe, direct_before, seconds, log=None):
+def run_tun(config, probe, direct_before, seconds, log=None, *,
+            service=False, baseline=None, recover_network=False):
     command = [SING_BOX, "run", "--disable-color", "-c", "/dev/stdin"]
     if os.geteuid() != 0:
         command = [SUDO, "-n", "--", *command]
@@ -210,7 +291,13 @@ def run_tun(config, probe, direct_before, seconds, log=None):
         wait_for_tun(process)
         verify_routes(probe, direct_before)
         print("TUN активен. Тестовый процесс вышел через KG, контрольный сохранил прямой IP.", flush=True)
-        if seconds is None:
+        if service:
+            print(f"Codex TUN ready pid={os.getpid()}", flush=True)
+            if watch_network(process, baseline, recover_network):
+                # KeepAlive starts a fresh instance after the old TUN is removed.
+                print("Codex TUN: ожидается перезапуск через launchd.", flush=True)
+                return
+        elif seconds is None:
             print("Ctrl+C остановит TUN.", flush=True)
             process.wait()
         else:
@@ -225,7 +312,7 @@ def run_tun(config, probe, direct_before, seconds, log=None):
         print("Интерфейс Codex TUN выключен.", flush=True)
 
 
-def activate(mode, seconds):
+def activate(mode, seconds, recover_network=False):
     interface = internet_interface()
     if tun_active() or not re.fullmatch(r"en[0-9]+", interface):
         raise RuntimeError("нужен прямой исходный маршрут через en* без другого активного TUN")
@@ -247,10 +334,15 @@ def activate(mode, seconds):
         direct_before = public_ip("Исходный прямой маршрут")
         if direct_before == KG_IP or public_ip("Исходный SOCKS", proxy=PROXY) != KG_IP:
             raise RuntimeError("до запуска должны работать оба исходных маршрута: прямой и KG")
+        baseline = network_signature() if service else None
+        current_ipv6 = internet_interface("2606:4700:4700::1111") == interface
+        if internet_interface() != interface or current_ipv6 != ipv6:
+            raise RuntimeError("сетевой маршрут изменился до запуска TUN")
         print(f"Физический интерфейс: {interface}. IPv6 TUN: {'включён' if ipv6 else 'пропущен'}.",
               flush=True)
         if not trial:
-            run_tun(rendered, probe, direct_before, None)
+            run_tun(rendered, probe, direct_before, None, service=service, baseline=baseline,
+                    recover_network=recover_network)
             return
         log_path = Path(directory) / "trial.log"
         with log_path.open("w") as log:
@@ -265,22 +357,31 @@ def main():
     parser = argparse.ArgumentParser(description="Дополнительный TUN для ChatGPT и Codex на macOS")
     parser.add_argument("mode", choices=("check", "status", "trial", "run", "service"))
     parser.add_argument("--seconds", type=int, default=120, help="Длина trial после проверки маршрутов")
+    parser.add_argument("--sing-box", type=Path, help="Путь к бинарнику для проверки конфигурации")
+    parser.add_argument("--recover-network", action="store_true",
+                        help="Перезапускать службу после подтверждённой смены сети")
     args = parser.parse_args()
     if not 1 <= args.seconds <= 300:
         parser.error("--seconds должен быть между 1 и 300")
+    if args.sing_box is not None and (args.mode != "check" or not args.sing_box.is_absolute()):
+        parser.error("--sing-box требует абсолютный путь и режим check")
+    if args.recover_network and args.mode != "service":
+        parser.error("--recover-network требует режим service")
 
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
     try:
         if args.mode == "check":
-            check_config(CONFIG.read_text())
+            sing_box = str(args.sing_box) if args.sing_box is not None else SING_BOX
+            check_config(CONFIG.read_text(), sing_box)
             for ipv6 in (False, True):
-                check_config(render_config(Path("/private/tmp/check-only"), "en0", ipv6, True))
+                check_config(render_config(Path("/private/tmp/check-only"), "en0", ipv6, True), sing_box)
             print("Конфигурация Codex TUN прошла sing-box check.")
         elif args.mode == "status":
             print("Codex TUN: " + ("активен" if tun_active() else "выключен"))
+            print("Физический маршрут: " + network_description(network_signature()))
         else:
-            activate(args.mode, args.seconds)
+            activate(args.mode, args.seconds, args.recover_network)
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

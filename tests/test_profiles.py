@@ -202,7 +202,6 @@ class IntegratedPolicyTest(unittest.TestCase):
     def test_optional_channels_reach_selector_telegram_and_monitor(self):
         policy = runpy.run_path(str(REPO / "scripts/failover.py"))
         dashboard = runpy.run_path(str(REPO / "scripts/monitor.py"))["render_dashboard"]
-        self.assertEqual(list(policy["PRIORITY"]), SIX_TAGS)
         selector = SelectorStub()
         state = {
             "mode": "auto", "manual_target": None, "checked_at": None, "selected": "vps-grpc",
@@ -216,6 +215,7 @@ class IntegratedPolicyTest(unittest.TestCase):
             now += 60
             self.assertEqual(earlier["selected"], old)
             self.assertEqual(state["selected"], new)
+            self.assertEqual(list(state["channels"]), SIX_TAGS)
             self.assertIn(f"{old} -> {new}", policy["transition"](earlier, state))
         panel = dashboard(state, now)
         for name in ("AmneziaWG", "Tailscale", "Hysteria2 Gecko"):

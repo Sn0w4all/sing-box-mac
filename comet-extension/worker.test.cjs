@@ -102,9 +102,7 @@ test("installation enables a sole fixed HTTP proxy with no fallback", async () =
   const browser = fixture({ body: { enabled: true } });
   browser.callbacks.install();
   const status = await browser.send("refresh");
-  assert.deepEqual(browser.changes, [
-    { value: DIRECT, scope: "regular" }, { value: PROXY, scope: "regular" },
-  ]);
+  assert.deepEqual(browser.changes, [{ value: PROXY, scope: "regular" }]);
   assert.equal(status.mode, "proxy");
   assert.equal(browser.requests.length, 1);
   const { url, options } = browser.requests[0];
@@ -113,6 +111,24 @@ test("installation enables a sole fixed HTTP proxy with no fallback", async () =
   assert.equal(options.cache, "no-store");
   assert.equal(options.credentials, "omit");
   assert.equal(options.redirect, "error");
+});
+
+test("startup confirms an existing proxy without rewriting it", async () => {
+  const browser = fixture({ config: PROXY, control: MANAGED, body: { enabled: true } });
+  browser.callbacks.startup();
+  const status = await browser.send("refresh");
+  assert.equal(status.mode, "proxy");
+  assert.match(status.message, /Режим сверён/);
+  assert.deepEqual(browser.changes, []);
+});
+
+test("an unavailable panel does not overwrite another mode owned by the extension", async () => {
+  const config = { mode: "fixed_servers", rules: { singleProxy: { host: "localhost", port: 9999 } } };
+  const browser = fixture({ config, control: MANAGED, body: new Error("offline") });
+  const status = await browser.send("refresh");
+  assert.equal(status.mode, "other");
+  assert.match(status.message, /Панель недоступна/);
+  assert.deepEqual(browser.changes, []);
 });
 
 test("alarm refreshes only its own name and applies an explicit false", async () => {

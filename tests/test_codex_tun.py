@@ -56,6 +56,71 @@ class CodexTunConfigTest(unittest.TestCase):
         self.assertIn("::1/128", inbound["route_exclude_address"])
 
 
+class NetworkObservationTest(unittest.TestCase):
+    def test_signature_uses_physical_state_for_both_ip_versions(self):
+        ipv4 = "  PrimaryInterface : en0\n  PrimaryService : wifi\n  Router : 192.0.2.1\n"
+        ipv6 = "  PrimaryInterface : en0\n  Router : fe80::1\n"
+        with mock.patch.object(TUN, "scutil_value", side_effect=(ipv4, ipv6)):
+            signature = TUN.network_signature()
+        self.assertEqual(signature.interface, "en0")
+        self.assertEqual(signature.service, "wifi")
+        self.assertEqual(signature.gateway, "192.0.2.1")
+        self.assertEqual(signature.ipv6_gateway, "fe80::1")
+
+    def test_signature_ignores_ipv6_gateway_on_vpn_interface(self):
+        ipv4 = "  PrimaryInterface : en0\n  PrimaryService : wifi\n  Router : 192.0.2.1\n"
+        ipv6 = "  PrimaryInterface : utun3\n  Router : fe80::1\n"
+        with mock.patch.object(TUN, "scutil_value", side_effect=(ipv4, ipv6)):
+            self.assertFalse(TUN.network_signature().ipv6_gateway)
+
+    def exercise_watcher(self, snapshots, recover):
+        process = mock.Mock(returncode=0)
+        process.wait.side_effect = [
+            TUN.subprocess.TimeoutExpired("sing-box", 5) for _ in snapshots
+        ] + [0]
+        baseline = TUN.NetworkSignature("en0", "wifi", "192.0.2.1", "")
+        with (
+            mock.patch.object(TUN, "network_signature", side_effect=snapshots),
+            mock.patch("builtins.print") as output,
+        ):
+            result = TUN.watch_network(process, baseline, recover)
+        return result, output
+
+    def test_stable_change_is_observed_without_restarting_by_default(self):
+        ethernet = TUN.NetworkSignature("en1", "ethernet", "192.0.2.2", "")
+        result, output = self.exercise_watcher([ethernet, ethernet, ethernet], recover=False)
+        self.assertFalse(result)
+        self.assertEqual(output.call_count, 1)
+        self.assertIn("en1", output.call_args.args[0])
+
+    def test_recovery_waits_for_stable_physical_network_and_detects_ipv6(self):
+        ethernet = TUN.NetworkSignature("en1", "ethernet", "192.0.2.2", "")
+        wifi_v6 = TUN.NetworkSignature("en0", "wifi", "192.0.2.1", "fe80::1")
+        result, output = self.exercise_watcher(
+            [ethernet, None, None, wifi_v6, wifi_v6], recover=True,
+        )
+        self.assertTrue(result)
+        self.assertEqual(output.call_count, 2)
+        self.assertIn("IPv6", output.call_args.args[0])
+
+    def test_transient_change_or_unavailable_state_does_not_restart(self):
+        baseline = TUN.NetworkSignature("en0", "wifi", "192.0.2.1", "")
+        ethernet = TUN.NetworkSignature("en1", "ethernet", "192.0.2.2", "")
+        result, _ = self.exercise_watcher([ethernet, baseline, None, None], recover=True)
+        self.assertFalse(result)
+
+    def test_tun_identity_ignores_physical_and_unrelated_tun_interfaces(self):
+        interfaces = (
+            "en0: flags=8863<UP> mtu 1500\n\tinet 198.18.222.1 netmask 0xfffffffc\n"
+            "utun2: flags=8051<UP> mtu 1400\n\tinet 192.0.2.2 netmask 0xfffffffc\n"
+        )
+        with mock.patch.object(TUN.subprocess, "check_output", return_value=interfaces):
+            self.assertEqual(TUN.owned_tun_interface(), "")
+        own = "utun7: flags=8051<UP> mtu 1400\n\tinet 198.18.222.1 netmask 0xfffffffc\n"
+        with mock.patch.object(TUN.subprocess, "check_output", return_value=interfaces + own):
+            self.assertEqual(TUN.owned_tun_interface(), "utun7")
+
+
 class CodexTunTrialTest(unittest.TestCase):
     def test_no_ipv6_routes_without_native_ipv6(self):
         probe = Path("/private/tmp/codex-probe")
@@ -123,6 +188,36 @@ class CodexTunTrialTest(unittest.TestCase):
             TUN.run_tun("{}", "/tmp/probe", TUN.KG_IP, 1)
             process.wait.assert_called_once_with(timeout=1)
             stop.assert_called_once_with(process)
+
+    def test_service_publishes_readiness_only_after_verification_and_cleans_up(self):
+        baseline = TUN.NetworkSignature("en0", "wifi", "192.0.2.1", "")
+        calls = []
+        with (
+            mock.patch.object(TUN.subprocess, "Popen"),
+            mock.patch.object(TUN, "wait_for_tun"),
+            mock.patch.object(TUN, "verify_routes", side_effect=lambda *_: calls.append("verify")),
+            mock.patch.object(TUN, "watch_network", return_value=True) as watch,
+            mock.patch.object(TUN, "stop", side_effect=lambda *_: calls.append("stop")),
+            mock.patch("builtins.print", side_effect=lambda line, **_: calls.append(line)),
+        ):
+            TUN.run_tun("{}", "/tmp/probe", TUN.KG_IP, None,
+                        service=True, baseline=baseline, recover_network=True)
+        watch.assert_called_once()
+        self.assertEqual(calls[0], "verify")
+        self.assertTrue(any(line.startswith("Codex TUN ready pid=") for line in calls[1:]))
+        self.assertIn("stop", calls[-2:])
+
+    def test_check_uses_explicit_staged_binary_for_all_profiles(self):
+        binary = "/private/tmp/staged/sing-box"
+        with (
+            mock.patch.object(TUN.sys, "argv", ["codex-tun.py", "check", "--sing-box", binary]),
+            mock.patch.object(TUN, "check_config") as check,
+            mock.patch.object(TUN.signal, "signal"),
+            mock.patch("builtins.print"),
+        ):
+            self.assertEqual(TUN.main(), 0)
+        self.assertEqual(check.call_count, 3)
+        self.assertTrue(all(call.args[1] == binary for call in check.call_args_list))
 
 
 if __name__ == "__main__":

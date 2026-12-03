@@ -6,6 +6,7 @@ import os
 import tempfile
 import time
 from datetime import datetime, timezone
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -93,7 +94,8 @@ def count(value):
 
 
 def channel_card(tag, stats, selected, now):
-    name, protocol = CHANNELS[tag]
+    name, protocol = CHANNELS.get(tag, (tag, ""))
+    protocol_html = f'<p class="protocol">{protocol}</p>' if protocol else ""
     active = tag == selected
     marker = '<span class="active-mark">Выбран</span>' if active else ""
     delay = count(stats.get("delay_ms"))
@@ -102,8 +104,8 @@ def channel_card(tag, stats, selected, now):
     failures = count(stats.get("failures"))
     return f"""
 <article class="channel{' active' if active else ''}">
-  <div class="title">{name}{marker}</div>
-  <p class="protocol">{protocol}</p>
+  <div class="title">{escape(name)}{marker}</div>
+  {protocol_html}
   <dl>
     <dt>Задержка</dt><dd>{delay_text}</dd>
     <dt>Последний успех</dt><dd>{last_ok}</dd>
@@ -125,12 +127,18 @@ def render_dashboard(state, now, comet_enabled=False):
     mode = state.get("mode")
     mode_label = MODE_LABELS.get(mode, "—") if isinstance(mode, str) else "—"
     selected = state.get("selected")
-    selected_name = CHANNELS.get(selected, ("—", ""))[0] if isinstance(selected, str) else "—"
-    channels = state.get("channels")
+    snapshot = state.get("channels")
+    channels = snapshot if isinstance(snapshot, dict) else {}
+    visible = {
+        tag: stats for tag, stats in channels.items()
+        if isinstance(tag, str) and tag and tag.isprintable() and isinstance(stats, dict)
+    }
+    selected_name = "—"
+    if isinstance(selected, str) and (selected in CHANNELS or selected in visible):
+        selected_name = CHANNELS.get(selected, (selected, ""))[0]
     cards = "".join(
-        channel_card(tag, channels[tag], selected, now)
-        for tag in CHANNELS
-        if isinstance(channels, dict) and isinstance(channels.get(tag), dict)
+        channel_card(tag, stats, selected, now)
+        for tag, stats in visible.items()
     ) or '<p class="empty">Данных о каналах пока нет.</p>'
     return f"""<!doctype html>
 <html lang="ru">
@@ -148,7 +156,7 @@ def render_dashboard(state, now, comet_enabled=False):
     <p class="status {tone}"><span class="dot" aria-hidden="true"></span>{status}</p>
   </header>
   <dl class="summary">
-    <div><dt>Выбранный канал</dt><dd>{selected_name}</dd></div>
+    <div><dt>Выбранный канал</dt><dd>{escape(selected_name)}</dd></div>
     <div><dt>Режим</dt><dd>{mode_label}</dd></div>
     <div><dt>Последняя проверка</dt><dd>{elapsed_time(checked, now)}</dd></div>
     <div><dt>Оповещений в очереди</dt><dd>{count(state.get('pending_alerts'))}</dd></div>
@@ -156,8 +164,8 @@ def render_dashboard(state, now, comet_enabled=False):
   <section class="channel browser" aria-labelledby="comet">
     <div>
       <h2 id="comet">Comet</h2>
-      <p>Выбранный режим: {'через VPS' if comet_enabled else 'напрямую'}.
-        Расширение Comet применяет его в течение 30 секунд.</p>
+      <p>Запрошенный режим — {'через VPS' if comet_enabled else 'напрямую'}.
+        Фактический режим виден в расширении Comet.</p>
     </div>
     <form action="/comet" method="post">
       <button type="submit" name="enabled" value="{0 if comet_enabled else 1}"

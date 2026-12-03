@@ -152,7 +152,7 @@
     <ol class="lane" aria-label="Последовательность переключения Comet">
       <li><strong>Кнопка «Через VPS»</strong><small>Форма на локальной панели</small></li>
       <li class="control"><strong>POST /comet</strong><small>Проверка Host и Origin, атомарная запись <code>comet.json</code></small></li>
-      <li class="control"><strong>GET /api/comet</strong><small>Расширение сверяет выбор по таймеру 30 секунд</small></li>
+      <li class="control"><strong>GET /api/comet</strong><small>Расширение сверяет запрос по таймеру. Браузер может отложить проверку</small></li>
       <li class="control"><strong>Настройки профиля Comet</strong><small>Попап показывает фактически применённый режим</small></li>
     </ol>
     <p class="note">Панель показывает сохранённый выбор. Если панель пропала, расширение сохраняет последний применённый режим. Для формы используется <code>Referrer-Policy: same-origin</code>, чтобы Chromium передал локальный <code>Origin</code>.</p>
@@ -195,7 +195,7 @@
 
   <section id="verification">
     <h2>Контрольная проверка</h2>
-    <p>3 декабря 2026 года Mac выходил через Hysteria2 Salamander с IP KG. На момент снимка также ответили Tailscale и Gecko. gRPC, Reality и AmneziaWG на клиентские пробы не ответили. Codex TUN был активен, системный PAC выключен, Comet в прямом режиме. Это снимок проверки. Текущие результаты показывает панель.</p>
+    <p>После обновления 3 декабря 2026 прокси подтвердил выход через KG по gRPC. Все шесть каналов ответили на пробы. Системный TUN был активен, PAC выключен, рабочий Comet оставался в прямом режиме. <a href="codex-tun.md#приёмка-рефакторинга-3-декабря-2026">Подробности приёмки</a>.</p>
     <p>Для диагностики запусти <code>bash scripts/status.sh</code>. Маршрут через KG проверяй по IP выхода, прямой маршрут сравнивай с физическим интерфейсом, а применение режима Comet проверяй по значку расширения и IP именно в Comet.</p>
     <ul class="links">
       <li><a href="http://127.0.0.1:7892/">Панель Mac</a></li><li><a href="architecture.md">Архитектура в Markdown</a></li>

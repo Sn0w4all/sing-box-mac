@@ -37,6 +37,28 @@ class DashboardTest(unittest.TestCase):
             self.assertIn(expected, page)
         self.assertIn('http-equiv="refresh" content="5"', page)
 
+    def test_channels_follow_selector_order(self):
+        grpc = self.state["channels"]["vps-grpc"]
+        hysteria = self.state["channels"]["vps-hysteria2"]
+        self.state["channels"] = {"vps-hysteria2": hysteria, "vps-grpc": grpc}
+        page = monitor.render_dashboard(self.state, self.now)
+        self.assertLess(page.index('class="title">Hysteria2'), page.index('class="title">gRPC'))
+
+    def test_dynamic_channel_labels_are_escaped(self):
+        tag = 'new<&channel'
+        self.state["selected"] = tag
+        self.state["channels"][tag] = {"delay_ms": 99}
+        page = monitor.render_dashboard(self.state, self.now)
+        self.assertIn("<dd>new&lt;&amp;channel</dd>", page)
+        self.assertIn('class="title">new&lt;&amp;channel', page)
+        self.assertNotIn(tag, page)
+
+    def test_comet_panel_separates_requested_and_applied_modes(self):
+        page = monitor.render_dashboard(self.state, self.now, comet_enabled=True)
+        self.assertIn("Запрошенный режим — через VPS", page)
+        self.assertIn("Фактический режим виден в расширении Comet", page)
+        self.assertNotIn("30 секунд", page)
+
     def test_old_or_missing_data_is_obvious(self):
         self.state["checked_at"] = self.now - 91
         self.assertIn("Данные устарели", monitor.render_dashboard(self.state, self.now))
@@ -94,6 +116,8 @@ class DashboardHTTPTest(unittest.TestCase):
     def test_corrupt_state_does_not_take_down_monitor(self):
         self.path.write_text("{")
         self.assertIn("Ожидание первой проверки", self.request()[2])
+        self.path.write_text(json.dumps({"channels": {"\ud800": {"delay_ms": 1}}}))
+        self.assertEqual(self.request()[0], 200)
 
     def test_comet_defaults_to_direct_and_preserves_user_selection(self):
         origin = f"http://127.0.0.1:{self.server.server_address[1]}"

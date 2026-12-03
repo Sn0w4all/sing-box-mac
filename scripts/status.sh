@@ -37,8 +37,42 @@ else
 fi
 
 echo "== выход через VPS"
-ip=$(curl -s --max-time 15 -4 -x http://127.0.0.1:7890 https://api.ipify.org || true)
+ip=$(curl -q -fsS --max-time 15 -4 --noproxy '' -x http://127.0.0.1:7890 https://api.ipify.org || true)
 [ -n "$ip" ] && ok "внешний IP через прокси: $ip" || bad "прокси не отвечает"
+
+echo "== версии sing-box"
+report_binary() {
+  local description="$1" binary="$2" version digest
+  if [[ -z "$binary" || ! -x "$binary" ]]; then
+    printf '  %s: бинарник недоступен\n' "$description"
+    return
+  fi
+  if version=$("$binary" version 2>/dev/null); then
+    printf '  %s: %s (%s)\n' "$description" "${version%%$'\n'*}" "$binary"
+    if digest=$(/usr/bin/shasum -a 256 "$binary" 2>/dev/null); then
+      printf '    SHA-256 %s\n' "${digest%% *}"
+    fi
+  else
+    bad "$description: версия недоступна ($binary)"
+  fi
+}
+
+singbox_plist="$HOME/Library/LaunchAgents/com.anton.claude-vps.singbox.plist"
+main_binary=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$singbox_plist" 2>/dev/null || true)
+tun_binary="/Library/Application Support/CodexTUN/bin/sing-box"
+report_binary "Пользовательский прокси" "$main_binary"
+if [[ -d "${tun_binary%/bin/sing-box}" && ! -x "${tun_binary%/bin/sing-box}" ]]; then
+  printf '  Системный TUN: версия доступна администратору (каталог защищён)\n'
+else
+  report_binary "Системный TUN" "$tun_binary"
+fi
+if [[ -n "$main_binary" && -r "$main_binary" && -r "$tun_binary" ]]; then
+  if cmp -s "$main_binary" "$tun_binary"; then
+    ok "сборки sing-box совпадают"
+  else
+    printf '  Сборки sing-box различаются. Системная копия обновляется отдельно.\n'
+  fi
+fi
 python3 -I "$(dirname "$0")/codex-tun.py" status
 
 echo "== каналы (selector proxy, clash API 127.0.0.1:9090)"
@@ -66,10 +100,14 @@ else:
 ' <<< "$snapshot"
 
 echo "== Thunderbird (почта Migadu должна идти через 127.0.0.1:7890)"
-tb=$(pgrep -x thunderbird | head -1 || true)
-if [ -z "$tb" ]; then
+tb_status=0
+tb=$(pgrep -ix thunderbird 2>/dev/null) || tb_status=$?
+if [ "$tb_status" = 1 ]; then
   echo "  Thunderbird не запущен"
+elif [ "$tb_status" != 0 ]; then
+  echo "  Состояние Thunderbird недоступно"
 else
+  tb=${tb%%$'\n'*}
   direct=$(lsof -nP -a -p "$tb" -iTCP 2>/dev/null | grep -cE ':(993|465|587)\b' || true)
   via=$(lsof -nP -a -p "$tb" -iTCP 2>/dev/null | grep -c '127.0.0.1:7890' || true)
   [ "${direct:-0}" = 0 ] && ok "прямых соединений на 993/465/587 нет, через прокси: $via" || bad "прямых соединений к почтовым портам: $direct (PAC не сработал?)"

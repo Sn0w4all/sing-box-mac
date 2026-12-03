@@ -15,13 +15,9 @@ import sys
 import tempfile
 import time
 from urllib.error import URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-PRIORITY = (
-    "vps-grpc", "vps-reality", "vps-hysteria2", "vps-amneziawg",
-    "vps-tailscale", "vps-hysteria2-gecko",
-)
 PROBES = ("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204")
 OUTAGES = ("all_down", "engine_down")
 REQUEST_ERRORS = (URLError, OSError, ValueError, AttributeError, TypeError)
@@ -90,10 +86,22 @@ class Selector:
 
     def current(self):
         selection = self.request("/proxies/proxy")
-        channels = [tag for tag in PRIORITY if tag in selection.get("all", [])]
-        if not channels or selection.get("now") not in channels:
+        if not isinstance(selection, dict) or selection.get("type") != "Selector":
             raise ValueError("Недоступен селектор proxy")
-        return selection["now"], channels
+        channels = selection.get("all")
+        current = selection.get("now")
+        if (
+            not isinstance(channels, list)
+            or not channels
+            or any(
+                not isinstance(tag, str) or not tag.strip() or not tag.isprintable()
+                for tag in channels
+            )
+            or len(set(channels)) != len(channels)
+            or current not in channels
+        ):
+            raise ValueError("Некорректный список каналов селектора proxy")
+        return current, channels
 
     def select(self, tag):
         self.request("/proxies/proxy", {"name": tag})
@@ -102,13 +110,14 @@ class Selector:
     def delay(self, tag, url):
         query = urlencode({"url": url, "timeout": 5000})
         try:
-            value = self.request(f"/proxies/{tag}/delay?{query}", timeout=6).get("delay")
+            path_tag = quote(tag, safe="")
+            value = self.request(f"/proxies/{path_tag}/delay?{query}", timeout=6).get("delay")
             return value if type(value) is int and value >= 0 else None
         except REQUEST_ERRORS:
             return None
 
     def check(self, channels):
-        with ThreadPoolExecutor(max_workers=len(channels) * len(PROBES)) as pool:
+        with ThreadPoolExecutor() as pool:
             calls = {
                 tag: [pool.submit(self.delay, tag, url) for url in PROBES]
                 for tag in channels
@@ -143,11 +152,12 @@ def choose(state, selected, channels, failures, successes):
         return selected
     if channels[selected]["failures"] >= failures:
         return healthy[0]
-    preferred = [
-        tag for tag in healthy
-        if PRIORITY.index(tag) < PRIORITY.index(selected) and channels[tag]["successes"] >= successes
-    ]
-    return preferred[0] if preferred else selected
+    for tag, channel in channels.items():
+        if tag == selected:
+            break
+        if channel["delay_ms"] is not None and channel["successes"] >= successes:
+            return tag
+    return selected
 
 
 def health(channels, failures, previous):
@@ -267,7 +277,7 @@ def main():
     parser.add_argument(
         "action", nargs="?", default="cycle", choices=("cycle", "status", "select", "auto", "test-alert")
     )
-    parser.add_argument("tag", nargs="?", choices=PRIORITY)
+    parser.add_argument("tag", nargs="?", help="тег канала из действующего селектора")
     parser.add_argument("--failures", type=positive, default=os.environ.get("CVPS_FAIL_N", "2"))
     parser.add_argument("--successes", type=positive, default=os.environ.get("CVPS_OK_N", "3"))
     args = parser.parse_args()
@@ -300,10 +310,13 @@ def main():
         if args.action == "select":
             try:
                 current, channels = selector.current()
-                if args.tag not in channels or (args.tag != current and not selector.select(args.tag)):
+                if args.tag not in channels:
+                    available = ", ".join(channels)
+                    raise SystemExit(f"Канал {args.tag!r} отсутствует в селекторе. Доступны: {available}")
+                if args.tag != current and not selector.select(args.tag):
                     raise ValueError("канал не выбран")
             except REQUEST_ERRORS:
-                raise SystemExit(f"Не удалось выбрать {args.tag}")
+                raise SystemExit(f"Не удалось выбрать {args.tag!r}")
             updated = {**previous, "mode": "manual", "manual_target": args.tag, "selected": args.tag}
             save_and_notify(store, {**previous, "selected": current}, updated, command, telegram, flush=False)
             return

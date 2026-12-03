@@ -3,7 +3,11 @@
 const mode = document.getElementById("mode");
 const message = document.getElementById("message");
 const refresh = document.getElementById("refresh");
-const titles = { direct: "Напрямую", proxy: "Через sing-box", other: "Управление недоступно" };
+const titles = {
+  direct: "Применённый режим — напрямую",
+  proxy: "Применённый режим — через sing-box",
+  other: "Применённый режим неизвестен",
+};
 
 async function update(type) {
   refresh.disabled = true;
