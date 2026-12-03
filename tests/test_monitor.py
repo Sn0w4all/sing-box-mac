@@ -61,11 +61,16 @@ class DashboardHTTPTest(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(self.server.shutdown)
 
-    def request(self, method="GET", path="/", host=None):
+    def request(self, method="GET", path="/", host=None, body=None, origin=None):
         port = self.server.server_address[1]
         client = HTTPConnection("127.0.0.1", port, timeout=3)
         try:
-            client.request(method, path, headers={"Host": host or f"127.0.0.1:{port}"})
+            headers = {"Host": host or f"127.0.0.1:{port}"}
+            if origin is not None:
+                headers["Origin"] = origin
+            if body is not None:
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            client.request(method, path, body=body, headers=headers)
             response = client.getresponse()
             return response.status, response.headers, response.read().decode("utf-8")
         finally:
@@ -77,14 +82,40 @@ class DashboardHTTPTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("Все каналы недоступны", body)
         self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Referrer-Policy"], "same-origin")
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertEqual(self.request(host="example.org")[0], 400)
         self.assertEqual(self.request(path="/state.json")[0], 404)
         self.assertEqual(self.request(method="POST")[0], 405)
 
+    def test_comet_api_keeps_no_referrer_policy(self):
+        self.assertEqual(self.request(path="/api/comet")[1]["Referrer-Policy"], "no-referrer")
+
     def test_corrupt_state_does_not_take_down_monitor(self):
         self.path.write_text("{")
         self.assertIn("Ожидание первой проверки", self.request()[2])
+
+    def test_comet_defaults_to_direct_and_preserves_user_selection(self):
+        origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        for enabled in (False, True, False):
+            with self.subTest(enabled=enabled):
+                if enabled or self.server.comet_file.exists():
+                    status, headers, _ = self.request(
+                        "POST", "/comet", body=f"enabled={int(enabled)}", origin=origin,
+                    )
+                    self.assertEqual(status, 303)
+                    self.assertEqual(headers["Location"], "/")
+                    self.assertEqual(self.server.comet_file.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(self.request(path="/api/comet")[2]), {"enabled": enabled})
+                self.assertIn(f'aria-pressed="{str(enabled).lower()}"', self.request()[2])
+
+    def test_comet_rejects_foreign_origin_and_invalid_write(self):
+        origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        for sender in (None, "null", "https://example.org", "http://127.0.0.1:99"):
+            self.assertEqual(self.request("POST", "/comet", body="enabled=1", origin=sender)[0], 403)
+        self.assertEqual(self.request("POST", "/comet", body="enabled=2", origin=origin)[0], 400)
+        self.assertEqual(self.request("PUT", "/comet", body="enabled=1", origin=origin)[0], 405)
+        self.assertFalse(self.server.comet_file.exists())
 
 
 if __name__ == "__main__":

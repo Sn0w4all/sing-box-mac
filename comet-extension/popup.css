@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+  font: 14px/1.45 system-ui, sans-serif;
+}
+
+body {
+  width: 252px;
+  margin: 0;
+}
+
+main {
+  padding: 18px;
+}
+
+h1, p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#mode {
+  margin-top: 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+#message {
+  min-height: 3em;
+  margin-top: 4px;
+  color: color-mix(in srgb, CanvasText 70%, Canvas);
+}
+
+button {
+  width: 100%;
+  margin-top: 16px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas);
+  border-radius: 7px;
+  background: ButtonFace;
+  color: ButtonText;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .6;
+  cursor: wait;
+}

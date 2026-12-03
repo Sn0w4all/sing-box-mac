@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import tempfile
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,6 +52,11 @@ dd{font-weight:650}.layout{display:grid;grid-template-columns:repeat(auto-fit,mi
 .channel dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin-top:14px}
 .channel dd{text-align:right;font-variant-numeric:tabular-nums}
 .empty{margin-top:10px;color:var(--muted)}
+.browser{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+.browser p{color:var(--muted)}
+.browser button{font:inherit;font-weight:650;border:1px solid var(--border);border-radius:8px;
+  padding:8px 12px;background:var(--surface);color:var(--ink);cursor:pointer}
+.browser button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
 @media(prefers-color-scheme:dark){
   :root{color-scheme:dark;--ink:#ebf1f6;--muted:#a9bbc9;--border:#32434d;
   --surface:#1a2932;--page:#101a20;--accent:#a7ebe0;--soft:#26504e}
@@ -106,7 +112,7 @@ def channel_card(tag, stats, selected, now):
 </article>"""
 
 
-def render_dashboard(state, now):
+def render_dashboard(state, now, comet_enabled=False):
     checked = epoch(state.get("checked_at"))
     health = state.get("health")
     status, tone = WAITING
@@ -147,6 +153,17 @@ def render_dashboard(state, now):
     <div><dt>Последняя проверка</dt><dd>{elapsed_time(checked, now)}</dd></div>
     <div><dt>Оповещений в очереди</dt><dd>{count(state.get('pending_alerts'))}</dd></div>
   </dl>
+  <section class="channel browser" aria-labelledby="comet">
+    <div>
+      <h2 id="comet">Comet</h2>
+      <p>Выбранный режим: {'через VPS' if comet_enabled else 'напрямую'}.
+        Расширение Comet применяет его в течение 30 секунд.</p>
+    </div>
+    <form action="/comet" method="post">
+      <button type="submit" name="enabled" value="{0 if comet_enabled else 1}"
+        aria-pressed="{str(comet_enabled).lower()}">Через VPS</button>
+    </form>
+  </section>
   <section aria-labelledby="channels">
     <h2 id="channels">Состояние каналов</h2>
     <div class="layout">{cards}</div>
@@ -165,50 +182,103 @@ def read_state(path):
     return data if isinstance(data, dict) else {}
 
 
+def comet_enabled(path):
+    return read_state(path).get("enabled") is True
+
+
+def save_comet_mode(path, enabled):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".comet-", delete=False) as pending:
+        temporary = Path(pending.name)
+        try:
+            json.dump({"enabled": enabled}, pending)
+            pending.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def respond(self, code, body, content_type="text/plain; charset=utf-8"):
+    def respond(self, code, body, content_type="text/plain; charset=utf-8", location=None,
+                *, referrer_policy="no-referrer"):
         payload = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", referrer_policy)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )
+        if location is not None:
+            self.send_header("Location", location)
         if code == 405:
             self.send_header("Allow", "GET, HEAD")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(payload)
 
-    def do_GET(self):
+    def valid_host(self):
         hosts = self.headers.get_all("Host") or []
-        if len(hosts) != 1 or hosts[0].lower() not in self.server.allowed_hosts:
+        return len(hosts) == 1 and hosts[0].lower() in self.server.allowed_hosts
+
+    def do_GET(self):
+        if not self.valid_host():
             return self.respond(400, "Неверный Host")
+        if self.path == "/api/comet":
+            body = json.dumps({"enabled": comet_enabled(self.server.comet_file)})
+            return self.respond(200, body, "application/json; charset=utf-8")
         if self.path != "/":
             return self.respond(404, "Страница не найдена")
-        page = render_dashboard(read_state(self.server.state_file), time.time())
-        self.respond(200, page, "text/html; charset=utf-8")
+        page = render_dashboard(
+            read_state(self.server.state_file), time.time(), comet_enabled(self.server.comet_file),
+        )
+        # Chromium sends Origin: null on form POSTs under no-referrer.
+        self.respond(200, page, "text/html; charset=utf-8", referrer_policy="same-origin")
 
     do_HEAD = do_GET
 
     def do_POST(self):
-        self.respond(405, "Доступно только чтение")
+        if not self.valid_host():
+            return self.respond(400, "Неверный Host")
+        if self.path != "/comet":
+            return self.read_only()
+        if self.headers.get_all("Origin") != [f"http://{self.headers['Host'].lower()}"]:
+            return self.respond(403, "Запрос должен исходить из локальной панели")
+        if (self.headers.get_content_type() != "application/x-www-form-urlencoded"
+                or self.headers.get_all("Content-Length") != ["9"]
+                or self.headers.get("Transfer-Encoding") is not None):
+            return self.respond(400, "Неверный запрос")
+        self.connection.settimeout(3)
+        try:
+            body = self.rfile.read(9)
+        except TimeoutError:
+            return self.respond(408, "Истекло время ожидания запроса")
+        if body not in (b"enabled=1", b"enabled=0"):
+            return self.respond(400, "Неверный режим Comet")
+        try:
+            save_comet_mode(self.server.comet_file, body == b"enabled=1")
+        except OSError:
+            return self.respond(500, "Не удалось сохранить режим Comet")
+        self.respond(303, "", location="/")
 
-    do_PUT = do_POST
-    do_PATCH = do_POST
-    do_DELETE = do_POST
+    def read_only(self):
+        self.respond(405, "Метод недоступен")
+
+    do_PUT = read_only
+    do_PATCH = read_only
+    do_DELETE = read_only
 
 
 def create_server(port, state_file):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.state_file = state_file
+    server.comet_file = state_file.with_name("comet.json")
     actual_port = server.server_address[1]
     server.allowed_hosts = {f"{host}:{actual_port}" for host in ("localhost", "127.0.0.1")}
     if actual_port == 80:

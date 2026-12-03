@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>sing-box на Mac · Архитектура</title>
+  <style>
+    :root { color-scheme: light; --page: #eef3ef; --paper: #fff; --ink: #122b24; --muted: #465c54;
+      --line: #cbdad2; --proxy: #d9eee2; --direct: #e4edf8; --control: #f5ecda; --link: #14563e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    main, .header-inner { width: min(74rem, calc(100% - 2rem)); margin: auto; }
+    header { background: #15382d; color: #f3fff8; padding: clamp(2rem, 6vw, 5rem) 0 2rem; }
+    h1, h2, h3, p, figure, ol, ul { margin: 0; }
+    h1 { font-size: clamp(2.15rem, 6vw, 4.6rem); line-height: 1; letter-spacing: -.055em; }
+    .intro { margin-top: 1.1rem; max-width: 66ch; color: #cee5d8; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1.5rem; }
+    nav a { color: inherit; }
+    a { color: var(--link); text-underline-offset: .2em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    main { padding: 1.2rem 0 3rem; display: grid; gap: 1.1rem; }
+    section { background: var(--paper); border: 1px solid var(--line); border-radius: 1rem;
+      padding: clamp(1rem, 3vw, 2rem); scroll-margin-top: 1rem; }
+    h2 { font-size: clamp(1.35rem, 3vw, 2rem); line-height: 1.2; letter-spacing: -.035em; margin-bottom: .85rem; }
+    h3 { font-size: 1.05rem; }
+    p + p { margin-top: .7rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: .9rem; }
+    .key { padding: .2rem .6rem; border-radius: .4rem; font-size: .85rem; font-weight: 650; }
+    .proxy { background: var(--proxy); } .direct { background: var(--direct); }
+    .control { background: var(--control); }
+    .lanes { display: grid; gap: .65rem; }
+    .lane { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.55rem;
+      padding: 0; list-style: none; }
+    .lane li { position: relative; min-width: 0; border: 1px solid var(--line);
+      border-radius: .65rem; padding: .65rem .75rem; overflow-wrap: anywhere; }
+    .lane li:first-child { background: var(--page); }
+    .lane li + li::before { content: "→"; position: absolute; right: calc(100% + .31rem); top: .6rem;
+      font-weight: 750; color: var(--muted); }
+    .lane small { display: block; font-size: .84rem; color: var(--muted); }
+    figcaption, .note { margin-top: .8rem; color: var(--muted); font-size: .92rem; }
+    .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+    .card { border: 1px solid var(--line); border-radius: .65rem; padding: .85rem; }
+    .card h3 { margin-bottom: .3rem; }
+    section > .split + h3 { margin-top: 1rem; }
+    table { border-collapse: collapse; width: 100%; text-align: left; }
+    th, td { border-bottom: 1px solid var(--line); padding: .6rem .55rem; vertical-align: top; }
+    thead { background: var(--page); }
+    tbody tr:last-child > * { border-bottom: 0; }
+    code { font: .9em ui-monospace, monospace; overflow-wrap: anywhere; }
+    .steps { padding-left: 1.35rem; }
+    .steps li + li { margin-top: .4rem; }
+    section > .lane, section > .split + .split, section > p + .split, section > p + .steps { margin-top: .8rem; }
+    .links { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; padding: 0; list-style: none; }
+    @media (max-width: 44rem) {
+      .lane { grid-template-columns: 1fr; gap: 1.3rem; }
+      .lane li + li::before { content: "↓"; top: auto; bottom: calc(100% - .05rem); right: auto; left: .7rem; }
+      .lane li { padding-block: .45rem; }
+      th, td { padding: .5rem .3rem; overflow-wrap: anywhere; }
+      table { table-layout: fixed; font-size: .9rem; }
+      .channels th:first-child { width: 42%; }
+    }
+    @media print {
+      body, header { background: white; color: black; }
+      header .intro { color: black; }
+      nav { display: none; }
+      section { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <h1>sing-box на Mac</h1>
+    <p class="intro">Выбранные приложения используют локальный прокси с выходом через VPS KG. Остальные выходят через обычное подключение Mac. Канал до KG выбирается по приоритету и результатам проверок.</p>
+    <nav aria-label="Разделы схемы">
+      <a href="#topology">Топология</a><a href="#apps">Приложения</a><a href="#channels">Каналы KG</a>
+      <a href="#control">Мониторинг</a><a href="#startup">Запуск</a><a href="#storage">Хранение</a>
+      <a href="#failure">Отказы</a><a href="#verification">Проверка</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <section id="topology">
+    <h2>Компоненты и связи</h2>
+    <div class="legend"><span class="key proxy">Через KG</span><span class="key direct">Прямой выход</span><span class="key control">Управление</span></div>
+    <figure>
+      <div class="lanes">
+        <ol class="lane" aria-label="ChatGPT Desktop и Codex через TUN">
+          <li><strong>ChatGPT Desktop и Codex</strong><small>Внешние соединения выбранных процессов</small></li>
+          <li class="proxy"><strong>Codex TUN · gVisor</strong><small>Сопоставление пути процесса</small></li>
+          <li class="proxy"><strong>Основной sing-box</strong><small>SOCKS5 <code>127.0.0.1:7890</code></small></li>
+          <li class="proxy"><strong>KG → интернет</strong><small>Один из шести транспортов</small></li>
+        </ol>
+        <ol class="lane" aria-label="Явный прокси приложений">
+          <li><strong>CLI, MCP, Comet, Thunderbird</strong><small>В рамках настроек каждого приложения</small></li>
+          <li class="proxy"><strong>Настройка приложения</strong><small>HTTP-прокси или личный PAC</small></li>
+          <li class="proxy"><strong>Основной sing-box</strong><small>HTTP / SOCKS5 <code>127.0.0.1:7890</code></small></li>
+          <li class="proxy"><strong>KG → интернет</strong><small>Текущий канал селектора <code>proxy</code></small></li>
+        </ol>
+        <ol class="lane" aria-label="Прямой выход приложений">
+          <li><strong>Остальные приложения</strong><small>Включая Comet в прямом режиме</small></li>
+          <li class="direct"><strong>Маршрут Mac</strong><small>Активный TUN может принять внешний трафик</small></li>
+          <li class="direct"><strong>Физический интерфейс</strong><small>TUN отправляет его через <code>direct</code></small></li>
+          <li class="direct"><strong>Интернет</strong><small>Выход через текущую сеть Mac</small></li>
+        </ol>
+      </div>
+      <figcaption>Два процесса sing-box. Основной владеет селектором транспортов, второй управляет системным интерфейсом TUN. Loopback, локальные подсети, link-local и multicast исключены из захвата TUN.</figcaption>
+    </figure>
+  </section>
+
+  <section id="apps">
+    <h2>Как подключаются приложения</h2>
+    <div class="split">
+      <div class="card"><h3>ChatGPT Desktop и Codex</h3><p>TUN проверяет пути процессов под <code>/Applications/ChatGPT.app/Contents/</code> и <code>/Applications/Codex.app/Contents/</code>, а также поддерживаемые пути бинарника Codex из Homebrew. Совпадения идут в SOCKS5 через <code>lo0</code>. IPv6 захватывается при наличии публичного IPv6-маршрута на физическом интерфейсе. Системный DNS сохраняется.</p></div>
+      <div class="card"><h3>Claude Code, Codex CLI и OpenAI CLI</h3><p><code>claude-vps-on</code> задаёт HTTP-прокси в настройках Claude. Обёртки zsh задают его для Codex и OpenAI CLI, пока порт <code>7890</code> слушается. Для дочерних команд применяется политика окружения из локального <code>config.toml</code>.</p></div>
+      <div class="card"><h3>Chrome DevTools MCP</h3><p>В локальном <code>~/.codex/config.toml</code> прокси задаётся отдельно для Node.js и выделенного Chromium. Chromium запускается с отключённым QUIC и ограничением непроксируемого UDP для WebRTC. Уже запущенному MCP нужен перезапуск для чтения настроек.</p></div>
+      <div class="card"><h3>Comet</h3><p>По умолчанию прямой выход. В режиме «Через VPS» расширение применяет к браузерному профилю HTTP-прокси <code>7890</code>. Приватные окна требуют отдельного разрешения. WebRTC, UDP и отдельные фоновые компоненты могут идти мимо HTTP-прокси.</p></div>
+      <div class="card"><h3>Thunderbird и Migadu</h3><p>Профиль Thunderbird читает свой <code>proxy.pac</code> на порту <code>7891</code>. Для IMAP/SMTP Migadu PAC выбирает SOCKS5 с резервом <code>DIRECT</code>. Прочие адреса идут по правилам PAC. Профиль работает при выключенном системном PAC.</p></div>
+    </div>
+  </section>
+
+  <section id="channels">
+    <h2>Транспорты до VPS KG</h2>
+    <table class="channels">
+      <thead><tr><th scope="col">Приоритет и тег</th><th scope="col">Путь с Mac</th><th scope="col">Приём на KG</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">1 · <code>vps-grpc</code></th><td>VLESS + gRPC + TLS</td><td>Xray / 3x-ui, <code>443/TCP</code></td></tr>
+        <tr><th scope="row">2 · <code>vps-reality</code></th><td>VLESS + Reality + Vision</td><td>Xray / 3x-ui, <code>8443/TCP</code></td></tr>
+        <tr><th scope="row">3 · <code>vps-hysteria2</code></th><td>Hysteria2, QUIC + TLS + Salamander</td><td>Hysteria2, <code>39876/UDP</code></td></tr>
+        <tr><th scope="row">4 · <code>vps-amneziawg</code></th><td>SOCKS5 <code>127.0.0.1:17920</code> → Mihomo → AmneziaWG</td><td>AmneziaWG, <code>39879/UDP</code></td></tr>
+        <tr><th scope="row">5 · <code>vps-tailscale</code></th><td>Встроенный клиент Tailscale, прямой путь или DERP</td><td>Одобренный exit node <code>kg-proxy-exit</code></td></tr>
+        <tr><th scope="row">6 · <code>vps-hysteria2-gecko</code></th><td>Hysteria2, QUIC + TLS + Gecko</td><td>Hysteria2 Gecko, <code>39878/UDP</code></td></tr>
+      </tbody>
+    </table>
+    <p class="note">Все шесть путей заканчиваются на одном VPS. Селектор держит один канал для новых соединений. При разрыве существующей сессии переподключение выполняет приложение.</p>
+  </section>
+
+  <section id="control">
+    <h2>Выбор канала и мониторинг</h2>
+    <ol class="lane" aria-label="Цикл проверки каналов">
+      <li><strong>LaunchAgent</strong><small>Цикл раз в 30 секунд</small></li>
+      <li class="control"><strong>Сторож</strong><small>Два HTTPS-адреса на каждый канал</small></li>
+      <li class="control"><strong>Clash API :9090</strong><small>Задержки и запись выбора в <code>proxy</code></small></li>
+      <li class="control"><strong>Панель :7892</strong><small>Читает локальный <code>state.json</code></small></li>
+    </ol>
+    <div class="split">
+      <div class="card"><h3>Auto</h3><p>Достаточно одной успешной HTTPS-пробы. После двух отказов активного канала подряд сторож выбирает первый доступный по приоритету. Для возврата на канал выше по списку нужны три его успешных цикла. Пауза дольше 90 секунд сбрасывает счётчики.</p></div>
+      <div class="card"><h3>Ручной режим</h3><p><code>claude-vps-channel select TAG</code> фиксирует канал даже при сбое. <code>claude-vps-channel auto</code> возвращает автоматику со следующего цикла. При недоступности всех каналов сохраняется последний выбор.</p></div>
+      <div class="card"><h3>Панель и Telegram</h3><p>Панель обновляется каждые 5 секунд. После 90 секунд без свежего снимка показывает устаревшие данные. Сторож хранит до 64 событий Telegram и за цикл пытается отправить одно. Серверный srvmon наблюдает KG отдельно от клиентских проб Mac.</p></div>
+    </div>
+    <h3>Переключатель Comet</h3>
+    <ol class="lane" aria-label="Последовательность переключения Comet">
+      <li><strong>Кнопка «Через VPS»</strong><small>Форма на локальной панели</small></li>
+      <li class="control"><strong>POST /comet</strong><small>Проверка Host и Origin, атомарная запись <code>comet.json</code></small></li>
+      <li class="control"><strong>GET /api/comet</strong><small>Расширение сверяет выбор по таймеру 30 секунд</small></li>
+      <li class="control"><strong>Настройки профиля Comet</strong><small>Попап показывает фактически применённый режим</small></li>
+    </ol>
+    <p class="note">Панель показывает сохранённый выбор. Если панель пропала, расширение сохраняет последний применённый режим. Для формы используется <code>Referrer-Policy: same-origin</code>, чтобы Chromium передал локальный <code>Origin</code>.</p>
+  </section>
+
+  <section id="startup">
+    <h2>Запуск и откат</h2>
+    <ol class="steps">
+      <li>При загрузке macOS системный LaunchDaemon <code>com.anton.claude-vps.codex-tun</code> стартует от root и ждёт SOCKS5 на порту <code>7890</code>.</li>
+      <li>При входе пользователя его LaunchAgents запускают основной sing-box, PAC, монитор, сторож и Mihomo при установленном профиле AmneziaWG.</li>
+      <li>Системная служба проверяет выход SOCKS через KG, поднимает gVisor TUN и сравнивает проксируемый и прямой IPv4 через контрольные точки.</li>
+      <li>При смене физической сети перезапусти TUN по инструкции, чтобы заново определить интерфейс и поддержку IPv6. Автозапуск TUN снимается отдельным установщиком.</li>
+    </ol>
+    <p class="note">Управление основным стеком: <code>claude-vps-on</code>, <code>claude-vps-off</code> и <code>scripts/status.sh</code>. Перед выключением основного стека останови TUN по инструкции. <a href="codex-tun.md#автозапуск-и-откат">Команды и порядок отката</a></p>
+  </section>
+
+  <section id="storage">
+    <h2>Где хранится состояние</h2>
+    <table>
+      <thead><tr><th scope="col">Путь</th><th scope="col">Владелец и назначение</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>~/.config/claude-vps/</code></th><td>Пользовательские конфиги, PAC, профили, учётные данные каналов и Telegram. Рабочие секреты вне Git.</td></tr>
+        <tr><th scope="row"><code>failover/state.json</code></th><td>В каталоге выше. Снимок сторожа: выбранный канал, режим, счётчики, очередь уведомлений.</td></tr>
+        <tr><th scope="row"><code>failover/comet.json</code></th><td>В каталоге выше. Выбранный режим Comet. При отсутствии файла исходный режим прямой.</td></tr>
+        <tr><th scope="row"><code>tailscale/</code></th><td>В каталоге выше. Локальная регистрация <code>kg-proxy-mac</code>, вне Git.</td></tr>
+        <tr><th scope="row"><code>~/Library/LaunchAgents/</code></th><td>Пользовательские службы. Их журналы находятся в <code>~/Library/Logs/</code>.</td></tr>
+        <tr><th scope="row"><code>/Library/Application Support/CodexTUN/</code></th><td>Установленные root копии бинарника, конфига, скрипта и закрытый <code>service.log</code>. Plist лежит в <code>/Library/LaunchDaemons/</code>.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="failure">
+    <h2>Что происходит при сбое</h2>
+    <div class="split">
+      <div class="card"><h3>Недоступен localhost:7890</h3><p>Уже активный TUN возвращает ошибку для совпавшего процесса. Comet в прокси-режиме также получает ошибку для обычных веб-запросов. Thunderbird может использовать <code>DIRECT</code> по своему PAC.</p></div>
+      <div class="card"><h3>TUN остановлен</h3><p>Системная прямая маршрутизация снова доступна. Приложения с явным прокси продолжают использовать его, пока работает основной sing-box. Неопознанные процессы получают <code>direct</code> и при активном TUN.</p></div>
+      <div class="card"><h3>Недоступен KG</h3><p>Общий сбой VPS затрагивает все шесть путей. При частичном сетевом сбое Auto может сменить транспорт. Прямой трафик остаётся на текущем подключении Mac.</p></div>
+    </div>
+  </section>
+
+  <section id="verification">
+    <h2>Контрольная проверка</h2>
+    <p>3 декабря 2026 года Mac выходил через Hysteria2 Salamander с IP KG. На момент снимка также ответили Tailscale и Gecko. gRPC, Reality и AmneziaWG на клиентские пробы не ответили. Codex TUN был активен, системный PAC выключен, Comet в прямом режиме. Это снимок проверки. Текущие результаты показывает панель.</p>
+    <p>Для диагностики запусти <code>bash scripts/status.sh</code>. Маршрут через KG проверяй по IP выхода, прямой маршрут сравнивай с физическим интерфейсом, а применение режима Comet проверяй по значку расширения и IP именно в Comet.</p>
+    <ul class="links">
+      <li><a href="http://127.0.0.1:7892/">Панель Mac</a></li><li><a href="architecture.md">Архитектура в Markdown</a></li>
+      <li><a href="codex-tun.md">Codex TUN</a></li><li><a href="kg-reserves.md">Резервы KG</a></li>
+      <li><a href="troubleshooting.md">Диагностика и откат</a></li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

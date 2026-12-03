@@ -158,6 +158,11 @@ check "в логе сторожа есть записи о переключен�
 kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
 check "failover трёх каналов, ручная фиксация и очередь уведомлений" python3 -IB "$REPO/tests/test_failover.py"
 check "локальная веб-панель" python3 -IB "$REPO/tests/test_monitor.py"
+if command -v node >/dev/null; then
+  check "режимы расширения Comet" node --test "$REPO/comet-extension/worker.test.cjs"
+else
+  echo "  skip Comet (нет node)"
+fi
 check "запуск и откат установщика" python3 -IB "$REPO/tests/test_install.py"
 check "рендер и выбор из шести каналов без запуска служб" python3 -IB "$REPO/tests/test_profiles.py"
 

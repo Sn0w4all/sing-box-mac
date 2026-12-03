@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "120",
+  "name": "Comet · sing-box",
+  "version": "1.0.0",
+  "description": "Синхронизирует прокси Comet с режимом в локальной панели sing-box.",
+  "permissions": ["alarms", "proxy"],
+  "host_permissions": ["http://127.0.0.1:7892/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Прокси Comet", "default_popup": "popup.html" }
+}

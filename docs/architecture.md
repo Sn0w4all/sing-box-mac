@@ -1,13 +1,15 @@
 # Архитектура
 
+[Открыть подробную HTML-схему](architecture.html).
+
 ## Компоненты
 
 | Компонент | Где на Mac | Роль |
 |---|---|---|
-| sing-box (Homebrew, проверена версия 1.14.0) | `/opt/homebrew/bin/sing-box` | inbound `mixed` на `127.0.0.1:7890` (HTTP и SOCKS5), селектор `proxy` для gRPC, Reality и опционального Hysteria2 |
+| sing-box (Homebrew, проверена версия 1.14.0) | `/opt/homebrew/bin/sing-box` | inbound `mixed` на `127.0.0.1:7890` (HTTP и SOCKS5), селектор `proxy` до шести каналов KG |
 | Clash API sing-box | `127.0.0.1:9090` | локальные проверки отдельных каналов и управление селектором из `failover.sh` |
 | Сторож каналов | `~/.config/claude-vps/failover.sh`, launchd `com.anton.claude-vps.failover` | раз в 30 с проверяет каналы, обновляет состояние и переключает селектор; события пишет в `~/Library/Logs/claude-vps-failover.log` |
-| Панель | launchd `com.anton.claude-vps.monitor`, `127.0.0.1:7892` | показывает результат проверок из `~/.config/claude-vps/failover/state.json` |
+| Панель | launchd `com.anton.claude-vps.monitor`, `127.0.0.1:7892` | читает `failover/state.json` и сохраняет выбранный режим Comet в `failover/comet.json` |
 | Конфиг sing-box | `~/.config/claude-vps/singbox.json` (права 600) | рендерится из `config/singbox.json.template` |
 | PAC-файл | `~/.config/claude-vps/pac/proxy.pac` | решает, какие хосты идут через 7890 |
 | PAC-сервер | launchd `com.anton.claude-vps.pac` | `python3 -m http.server 7891` на `127.0.0.1`, раздаёт каталог `pac/` |
@@ -30,7 +32,8 @@ flowchart LR
     MCP[Chrome DevTools MCP · свой Chrome] -->|явный HTTP-прокси| SB
     COMET[Comet] -->|через VPS по переключателю| SB
     COMET -->|по умолчанию| TUN
-    MON -.->|режим браузера| COMET
+    MON -->|POST /comet| COMETSTATE[comet.json]
+    COMETSTATE -.->|GET /api/comet через панель| COMET
     TB[Thunderbird] -->|свой PAC, type=2| PAC
     CC[Claude Code CLI] -->|HTTPS_PROXY из settings.json| SB
     CX[Codex / openai CLI] -->|обёртка zsh + config.toml| SB
@@ -111,6 +114,7 @@ NO_PROXY = "localhost,127.0.0.1,::1"
 ```
 
 - **ChatGPT Desktop и интерфейс Codex.** [Codex TUN](codex-tun.md) направляет внешние соединения выбранных процессов в действующий локальный SOCKS. Автозапуск управляется отдельным системным LaunchDaemon. Системный DNS сохраняет настройки сети. Chrome DevTools MCP получает прокси отдельно.
+- **Comet.** Расширение читает `GET /api/comet` через loopback каждые 30 секунд. Локальная форма требует совпадения `Origin` и `Host`. Панель отображает выбранный режим, значок расширения показывает применённый. [Установка и ограничения](../README.md#comet).
 - **Thunderbird.** `network.proxy.type=2` и `autoconfig_url` на тот же PAC (файл `thunderbird/user.js`). Работает независимо от системного PAC. Подробности и причины: [migadu-thunderbird.md](migadu-thunderbird.md).
 
 ### Выключатель: `claude-vps-on` и `claude-vps-off`
