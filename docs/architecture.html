@@ -111,7 +111,7 @@
   <section id="apps">
     <h2>Как подключаются приложения</h2>
     <div class="split">
-      <div class="card"><h3>ChatGPT Desktop и Codex</h3><p>TUN проверяет пути процессов под <code>/Applications/ChatGPT.app/Contents/</code> и <code>/Applications/Codex.app/Contents/</code>, а также поддерживаемые пути бинарника Codex из Homebrew. Совпадения идут в SOCKS5 через <code>lo0</code>. IPv6 захватывается при наличии публичного IPv6-маршрута на физическом интерфейсе. Системный DNS сохраняется.</p></div>
+      <div class="card"><h3>ChatGPT Desktop и Codex</h3><p>TUN проверяет пути процессов под <code>/Applications/ChatGPT.app/Contents/</code> и <code>/Applications/Codex.app/Contents/</code>, а также поддерживаемые пути бинарника Codex из Homebrew. Совпадения идут в SOCKS5 через <code>lo0</code>. TUN всегда захватывает IPv4 и IPv6, в том числе при появлении IPv6 после запуска. Системный DNS сохраняется.</p></div>
       <div class="card"><h3>Claude Code, Codex CLI и OpenAI CLI</h3><p><code>claude-vps-on</code> задаёт HTTP-прокси в настройках Claude. Обёртки zsh задают его для Codex и OpenAI CLI, пока порт <code>7890</code> слушается. Для дочерних команд применяется политика окружения из локального <code>config.toml</code>.</p></div>
       <div class="card"><h3>Chrome DevTools MCP</h3><p>В локальном <code>~/.codex/config.toml</code> прокси задаётся отдельно для Node.js и выделенного Chromium. Chromium запускается с отключённым QUIC и ограничением непроксируемого UDP для WebRTC. Уже запущенному MCP нужен перезапуск для чтения настроек.</p></div>
       <div class="card"><h3>Comet</h3><p>По умолчанию прямой выход. В режиме «Через VPS» расширение применяет к браузерному профилю HTTP-прокси <code>7890</code>. Приватные окна требуют отдельного разрешения. WebRTC, UDP и отдельные фоновые компоненты могут идти мимо HTTP-прокси.</p></div>
@@ -163,8 +163,8 @@
     <ol class="steps">
       <li>При загрузке macOS системный LaunchDaemon <code>com.anton.claude-vps.codex-tun</code> стартует от root и ждёт SOCKS5 на порту <code>7890</code>.</li>
       <li>При входе пользователя его LaunchAgents запускают основной sing-box, PAC, монитор, сторож и Mihomo при установленном профиле AmneziaWG.</li>
-      <li>Системная служба проверяет выход SOCKS через KG, поднимает gVisor TUN и сравнивает проксируемый и прямой IPv4 через контрольные точки.</li>
-      <li>При смене физической сети перезапусти TUN по инструкции, чтобы заново определить интерфейс и поддержку IPv6. Автозапуск TUN снимается отдельным установщиком.</li>
+      <li>Системная служба проверяет выход SOCKS через KG, поднимает gVisor TUN и сравнивает проксируемый и прямой IPv4 через контрольные точки. При доступном физическом IPv6 также проверяет IPv6, включая обращение к ChatGPT через KG.</li>
+      <li>При смене физической сети перезапусти TUN по инструкции, чтобы обновить привязку прямого выхода к интерфейсу. Автозапуск TUN снимается отдельным установщиком.</li>
     </ol>
     <p class="note">Управление основным стеком: <code>claude-vps-on</code>, <code>claude-vps-off</code> и <code>scripts/status.sh</code>. Перед выключением основного стека останови TUN по инструкции. <a href="codex-tun.md#автозапуск-и-откат">Команды и порядок отката</a></p>
   </section>

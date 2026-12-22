@@ -122,25 +122,25 @@ class NetworkObservationTest(unittest.TestCase):
 
 
 class CodexTunTrialTest(unittest.TestCase):
-    def test_no_ipv6_routes_without_native_ipv6(self):
+    def test_always_renders_dual_stack_even_without_native_ipv6(self):
         probe = Path("/private/tmp/codex-probe")
-        rendered = json.loads(TUN.render_config(probe, "en0", False, True))
+        rendered = json.loads(TUN.render_config(probe, "en0", True))
         inbound, = rendered["inbounds"]
-        self.assertEqual(inbound["address"], ["198.18.222.1/30"])
+        self.assertEqual(inbound["address"], ["198.18.222.1/30", "fdfe:dcba:9876::1/126"])
         self.assertEqual(inbound["stack"], "gvisor")
-        self.assertTrue(all(":" not in prefix for prefix in inbound["route_exclude_address"]))
+        self.assertIn("::1/128", inbound["route_exclude_address"])
         self.assertEqual(rendered["outbounds"][1]["bind_interface"], "en0")
         self.assertNotIn("auto_detect_interface", rendered["route"])
         self.assertEqual(rendered["route"]["rules"][-1]["process_name"], [probe.name])
 
     def test_ipv6_routes_are_retained_when_available(self):
-        rendered = json.loads(TUN.render_config(Path("/private/tmp/probe"), "en1", True, False))
+        rendered = json.loads(TUN.render_config(Path("/private/tmp/probe"), "en1", False))
         self.assertIn("fdfe:dcba:9876::1/126", rendered["inbounds"][0]["address"])
         self.assertEqual(rendered["outbounds"][1]["bind_interface"], "en1")
         self.assertEqual(rendered["log"]["level"], "warn")
 
     def test_both_tun_routes_are_checked_when_direct_fails(self):
-        def egress(label, curl=TUN.CURL, proxy="", address=TUN.CONTROL_IP):
+        def egress(label, curl=TUN.CURL, proxy="", address=TUN.CONTROL_IP, family=4):
             if proxy or address == TUN.TARGET_IP:
                 return TUN.KG_IP
             raise RuntimeError(f"{label}: timeout")
@@ -148,7 +148,28 @@ class CodexTunTrialTest(unittest.TestCase):
         with mock.patch.object(TUN, "public_ip", side_effect=egress) as public_ip:
             with self.assertRaisesRegex(RuntimeError, "Контрольный прямой маршрут: timeout"):
                 TUN.verify_routes("/tmp/probe", TUN.ipaddress.IPv4Address("192.0.2.1"))
-        public_ip.assert_any_call("Маршрут тестового процесса", "/tmp/probe", address=TUN.TARGET_IP)
+        public_ip.assert_any_call("Маршрут тестового процесса", "/tmp/probe", address=TUN.TARGET_IP, family=4)
+
+    def test_scoped_ipv6_route_lookup_uses_explicit_family_and_interface(self):
+        result = mock.Mock(returncode=0, stdout="  interface: en0\n")
+        with mock.patch.object(TUN.subprocess, "run", return_value=result) as run:
+            self.assertEqual(TUN.internet_interface(TUN.IPV6_CONTROL_IP, scope="en0"), "en0")
+        self.assertEqual(run.call_args.args[0], [
+            "/sbin/route", "-n", "get", "-inet6", "-ifscope", "en0", TUN.IPV6_CONTROL_IP,
+        ])
+
+    def test_ipv6_probe_rejects_direct_exit(self):
+        direct_ipv4 = TUN.ipaddress.ip_address("192.0.2.1")
+        direct_ipv6 = TUN.ipaddress.ip_address("2001:db8::1")
+
+        def egress(label, curl=TUN.CURL, proxy="", address=TUN.CONTROL_IP, family=4):
+            if proxy or address == TUN.TARGET_IP:
+                return TUN.KG_IP
+            return direct_ipv6 if family == 6 else direct_ipv4
+
+        with mock.patch.object(TUN, "public_ip", side_effect=egress):
+            with self.assertRaisesRegex(RuntimeError, "ChatGPT по IPv6: получен неожиданный IP"):
+                TUN.verify_routes("/tmp/probe", direct_ipv4, direct_ipv6)
 
     def test_trial_diagnostic_handles_colored_connection_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -216,7 +237,7 @@ class CodexTunTrialTest(unittest.TestCase):
             mock.patch("builtins.print"),
         ):
             self.assertEqual(TUN.main(), 0)
-        self.assertEqual(check.call_count, 3)
+        self.assertEqual(check.call_count, 2)
         self.assertTrue(all(call.args[1] == binary for call in check.call_args_list))
 
 

@@ -26,6 +26,8 @@ KG_IP = ipaddress.IPv4Address("185.224.208.129")
 TUN_ADDRESS = "198.18.222.1"
 TARGET_IP = "1.1.1.1"
 CONTROL_IP = "1.0.0.1"
+IPV6_CONTROL_IP = "2606:4700:4700::1111"
+IPV6_PROBE_HOST = "chatgpt.com"
 NETWORK_POLL_SECONDS = 5
 
 
@@ -109,25 +111,33 @@ def tun_active():
     return bool(owned_tun_interface())
 
 
-def internet_interface(destination=TARGET_IP):
+def internet_interface(destination=TARGET_IP, scope=None):
+    command = ["/sbin/route", "-n", "get"]
+    if ":" in destination:
+        command.append("-inet6")
+    if scope:
+        command.extend(("-ifscope", scope))
     result = subprocess.run(
-        ["/sbin/route", "-n", "get", destination], capture_output=True, text=True, timeout=3,
+        [*command, destination], capture_output=True, text=True, timeout=3,
     )
+    if result.returncode != 0:
+        return ""
     match = re.search(r"^\s*interface:\s*(\S+)", result.stdout, re.MULTILINE)
     return match[1] if match else ""
 
 
-def public_ip(label, curl=CURL, proxy="", address=CONTROL_IP):
+def public_ip(label, curl=CURL, proxy="", address=CONTROL_IP, family=4):
+    host = f"[{address}]" if ":" in address else address
     try:
         result = subprocess.run(
-            [str(curl), "-q", "-4", "-fsS", "--connect-timeout", "5", "--max-time", "8",
+            [str(curl), "-q", f"-{family}", "-fsS", "--connect-timeout", "5", "--max-time", "8",
              "--proxy", proxy, "--noproxy", "" if proxy else "*",
              "--write-out", "\nprobe_connect=%{time_connect}\nprobe_tls=%{time_appconnect}\n",
-             f"https://{address}/cdn-cgi/trace"],
+             f"https://{host}/cdn-cgi/trace"],
             check=True, capture_output=True, text=True, timeout=9,
         )
         values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        return ipaddress.IPv4Address(values["ip"])
+        return ipaddress.ip_address(values["ip"])
     except subprocess.CalledProcessError as error:
         detail = ""
         if error.returncode == 28:
@@ -142,7 +152,7 @@ def public_ip(label, curl=CURL, proxy="", address=CONTROL_IP):
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"{label}: истекло время ожидания") from error
     except (KeyError, ValueError) as error:
-        raise RuntimeError(f"{label}: сервис не вернул IPv4") from error
+        raise RuntimeError(f"{label}: сервис не вернул IP-адрес") from error
 
 
 def create_probe(directory):
@@ -168,25 +178,31 @@ def wait_for_tun(process):
         if process.poll() is not None:
             raise RuntimeError(f"sing-box завершился при запуске, код {process.returncode}")
         interface = owned_tun_interface()
-        if interface and internet_interface() == interface:
+        if (interface and internet_interface() == interface
+                and internet_interface(IPV6_CONTROL_IP) == interface):
             return
         time.sleep(0.2)
-    raise RuntimeError("маршрут через новый utun не появился")
+    raise RuntimeError("маршруты IPv4 и IPv6 через новый utun не появились")
 
 
-def verify_routes(probe, direct_before):
+def verify_routes(probe, direct_before, direct_ipv6_before=None):
     if public_ip("Основной SOCKS при активном TUN", proxy=PROXY) != KG_IP:
         raise RuntimeError("основной прокси перестал выходить через KG")
     print("Основной SOCKS: KG подтверждён.", flush=True)
-    checks = (
-        ("Контрольный прямой маршрут", CURL, CONTROL_IP, direct_before),
-        ("Маршрут тестового процесса", probe, TARGET_IP, KG_IP),
-    )
+    checks = [
+        ("Контрольный прямой маршрут", CURL, CONTROL_IP, direct_before, 4),
+        ("Маршрут тестового процесса", probe, TARGET_IP, KG_IP, 4),
+    ]
+    if direct_ipv6_before is not None:
+        checks.extend((
+            ("Контрольный прямой IPv6", CURL, IPV6_CONTROL_IP, direct_ipv6_before, 6),
+            ("Тестовый процесс: ChatGPT по IPv6", probe, IPV6_PROBE_HOST, KG_IP, 6),
+        ))
     errors = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(checks)) as executor:
         pending = [
-            (label, expected, executor.submit(public_ip, label, curl, address=address))
-            for label, curl, address, expected in checks
+            (label, expected, executor.submit(public_ip, label, curl, address=address, family=family))
+            for label, curl, address, expected, family in checks
         ]
         for label, expected, result in pending:
             try:
@@ -200,9 +216,9 @@ def verify_routes(probe, direct_before):
 
 
 def trial_diagnostic(path):
-    # Only describe the two synthetic targets. Do not print other connections
+    # Only describe the known synthetic targets. Do not print other connections
     # or user process paths from the temporary daemon log.
-    events = {address: set() for address in (TARGET_IP, CONTROL_IP)}
+    events = {address: set() for address in (TARGET_IP, CONTROL_IP, IPV6_CONTROL_IP)}
     connections = {}
     with path.open(errors="replace") as log:
         for line in log:
@@ -212,7 +228,7 @@ def trial_diagnostic(path):
                 continue
             key = event_id[1]
             for address in events:
-                if f" {address}:443" in line:
+                if f" {address}:443" in line or f" [{address}]:443" in line:
                     connections[key] = address
                     events[address].add("TUN")
             if key not in connections:
@@ -232,14 +248,8 @@ def trial_diagnostic(path):
         print(f"Диагностика {address}: {summary}", file=sys.stderr)
 
 
-def render_config(probe, interface, ipv6, trial):
+def render_config(probe, interface, trial):
     config = json.loads(CONFIG.read_text())
-    inbound, = config["inbounds"]
-    if not ipv6:
-        inbound["address"] = [prefix for prefix in inbound["address"] if ":" not in prefix]
-        inbound["route_exclude_address"] = [
-            prefix for prefix in inbound["route_exclude_address"] if ":" not in prefix
-        ]
     config["route"]["rules"].append(
         {"process_path": [str(probe)], "action": "route", "outbound": "kg"}
     )
@@ -277,7 +287,7 @@ def interrupt(_signum, _frame):
 
 
 def run_tun(config, probe, direct_before, seconds, log=None, *,
-            service=False, baseline=None, recover_network=False):
+            service=False, baseline=None, recover_network=False, direct_ipv6_before=None):
     command = [SING_BOX, "run", "--disable-color", "-c", "/dev/stdin"]
     if os.geteuid() != 0:
         command = [SUDO, "-n", "--", *command]
@@ -289,7 +299,7 @@ def run_tun(config, probe, direct_before, seconds, log=None, *,
         with process.stdin:
             process.stdin.write(config)
         wait_for_tun(process)
-        verify_routes(probe, direct_before)
+        verify_routes(probe, direct_before, direct_ipv6_before)
         print("TUN активен. Тестовый процесс вышел через KG, контрольный сохранил прямой IP.", flush=True)
         if service:
             print(f"Codex TUN ready pid={os.getpid()}", flush=True)
@@ -321,11 +331,11 @@ def activate(mode, seconds, recover_network=False):
         raise RuntimeError("режим service запускается системным launchd")
     if not service and not sys.stdin.isatty():
         raise RuntimeError("для первого запуска нужен обычный Terminal с вводом пароля macOS")
-    ipv6 = internet_interface("2606:4700:4700::1111") == interface
+    native_ipv6 = internet_interface(IPV6_CONTROL_IP, scope=interface) == interface
     with tempfile.TemporaryDirectory(prefix="codex-tun-") as directory:
         probe = create_probe(directory)
         trial = mode == "trial"
-        rendered = render_config(probe, interface, ipv6, trial)
+        rendered = render_config(probe, interface, trial)
         check_config(rendered)
         if not service:
             subprocess.run([SUDO, "-v"], check=True)
@@ -334,20 +344,22 @@ def activate(mode, seconds, recover_network=False):
         direct_before = public_ip("Исходный прямой маршрут")
         if direct_before == KG_IP or public_ip("Исходный SOCKS", proxy=PROXY) != KG_IP:
             raise RuntimeError("до запуска должны работать оба исходных маршрута: прямой и KG")
+        direct_ipv6_before = None
+        if native_ipv6:
+            direct_ipv6_before = public_ip("Исходный прямой IPv6", address=IPV6_CONTROL_IP, family=6)
         baseline = network_signature() if service else None
-        current_ipv6 = internet_interface("2606:4700:4700::1111") == interface
-        if internet_interface() != interface or current_ipv6 != ipv6:
+        current_native_ipv6 = internet_interface(IPV6_CONTROL_IP, scope=interface) == interface
+        if internet_interface() != interface or current_native_ipv6 != native_ipv6:
             raise RuntimeError("сетевой маршрут изменился до запуска TUN")
-        print(f"Физический интерфейс: {interface}. IPv6 TUN: {'включён' if ipv6 else 'пропущен'}.",
-              flush=True)
+        print(f"Физический интерфейс: {interface}. TUN IPv4/IPv6 включён.", flush=True)
         if not trial:
             run_tun(rendered, probe, direct_before, None, service=service, baseline=baseline,
-                    recover_network=recover_network)
+                    recover_network=recover_network, direct_ipv6_before=direct_ipv6_before)
             return
         log_path = Path(directory) / "trial.log"
         with log_path.open("w") as log:
             try:
-                run_tun(rendered, probe, direct_before, seconds, log)
+                run_tun(rendered, probe, direct_before, seconds, log, direct_ipv6_before=direct_ipv6_before)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 trial_diagnostic(log_path)
                 raise
@@ -374,11 +386,15 @@ def main():
         if args.mode == "check":
             sing_box = str(args.sing_box) if args.sing_box is not None else SING_BOX
             check_config(CONFIG.read_text(), sing_box)
-            for ipv6 in (False, True):
-                check_config(render_config(Path("/private/tmp/check-only"), "en0", ipv6, True), sing_box)
+            check_config(render_config(Path("/private/tmp/check-only"), "en0", True), sing_box)
             print("Конфигурация Codex TUN прошла sing-box check.")
         elif args.mode == "status":
-            print("Codex TUN: " + ("активен" if tun_active() else "выключен"))
+            interface = owned_tun_interface()
+            print("Codex TUN: " + ("активен" if interface else "выключен"))
+            if interface:
+                for family, address in ((4, TARGET_IP), (6, IPV6_CONTROL_IP)):
+                    coverage = "через TUN" if internet_interface(address) == interface else "вне TUN"
+                    print(f"  IPv{family}: {coverage}")
             print("Физический маршрут: " + network_description(network_signature()))
         else:
             activate(args.mode, args.seconds, args.recover_network)
