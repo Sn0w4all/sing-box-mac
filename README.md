@@ -14,7 +14,7 @@
 |---|---|
 | Claude Code (CLI) | `HTTPS_PROXY` в `~/.claude/settings.json`, включает `claude-vps-on` |
 | Codex, OpenAI CLI | функции-обёртки в `shell/claude-vps.zsh` и `~/.codex/config.toml` |
-| ChatGPT Desktop, интерфейс Codex | системный TUN с правилами по процессам и прямым выходом для остальных приложений |
+| ChatGPT Desktop, интерфейс Codex, Grok Build и Cursor | системный TUN с правилами по процессам и прямым выходом для остальных приложений |
 | Chrome DevTools MCP | явные настройки прокси для Node.js и отдельного браузера MCP |
 | Comet по запросу | Расширение браузера и переключатель в локальной панели |
 | Почта Migadu в Thunderbird | PAC с правилом `SOCKS5` + `user.js` в профиле Thunderbird |

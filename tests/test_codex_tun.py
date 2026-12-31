@@ -17,13 +17,21 @@ class CodexTunConfigTest(unittest.TestCase):
     def setUp(self):
         self.config = json.loads((ROOT / "config/codex-tun.json").read_text())
 
-    def test_targets_desktop_helpers_and_the_native_cli_only(self):
+    def test_targets_desktop_bundles_and_the_native_cli(self):
         patterns = self.config["route"]["rules"][0]["process_path_regex"]
         paths = {
             "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT": True,
             "/Applications/ChatGPT.app/Contents/Frameworks/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)": True,
             "/Applications/Codex.app/Contents/Resources/codex": True,
             "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex": True,
+            "/Applications/Grok Build.app/Contents/MacOS/Cursor": True,
+            "/Applications/Grok Build.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper": True,
+            "/Applications/Grok Build.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)": True,
+            "/Applications/Grok Build.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler": True,
+            "/Applications/Cursor.app/Contents/MacOS/Cursor": True,
+            "/Applications/Grok Build.app.backup/Contents/MacOS/Cursor": False,
+            "/usr/bin/curl": False,
+            "/usr/bin/ssh": False,
             "/Applications/Comet.app/Contents/MacOS/Comet": False,
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome": False,
             "/opt/homebrew/Cellar/node/26.0.0/bin/node": False,

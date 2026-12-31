@@ -28,7 +28,7 @@
     "rules": [
       {
         "process_path_regex": [
-          "^/Applications/(ChatGPT|Codex)\\.app/Contents/",
+          "^/Applications/(ChatGPT|Codex|Grok Build|Cursor)\\.app/Contents/",
           "^/opt/homebrew/(lib/node_modules/@openai/codex|Cellar/codex)/.+/codex$"
         ],
         "action": "route",
